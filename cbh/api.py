@@ -23,6 +23,9 @@ _DISCOVERY_JOB = {"status": "idle"}
 
 def _start_discovery():
     global _DISCOVERY_JOB
+    from cbh.safety import emergency_stop_active
+    if emergency_stop_active():
+        raise ValueError("global emergency stop is active; network discovery is blocked")
     with _DISCOVERY_LOCK:
         if _DISCOVERY_JOB.get("status") == "running":
             return False
