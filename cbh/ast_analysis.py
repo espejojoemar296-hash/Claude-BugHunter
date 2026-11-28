@@ -150,8 +150,8 @@ class _Analyzer(ast.NodeVisitor):
             self._emit("tainted_ssrf_request", node, "request/input -> " + name)
         elif name in ("open", "io.open", "pathlib.Path.open") and first_tainted:
             self._emit("tainted_file_path", node, "request/input -> " + name)
-        elif name in ("pickle.load", "pickle.loads") and any_tainted:
-            self._emit("unsafe_pickle_load", node, "untrusted data -> " + name)
+        elif name in ("pickle.load", "pickle.loads"):
+            self._emit("unsafe_pickle_load", node, "serialized object data -> " + name)
         elif name == "yaml.load":
             loader = next((k.value for k in node.keywords if k.arg == "Loader"), None)
             if loader is None or "SafeLoader" not in _call_name(loader):
