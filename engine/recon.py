@@ -18,6 +18,9 @@ heuristic (the agent is reserved for the HUNT phase, where judgment is needed).
 stdlib-only fallback; uses `requests` if available (gzip/redirects handled cleanly).
 """
 import re
+import json
+import os
+from pathlib import Path
 from shutil import which
 from urllib.parse import urljoin, urlparse
 
@@ -39,6 +42,22 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _emergency_stopped():
+    marker = Path(os.environ.get(
+        "CBH_EMERGENCY_STOP_FILE",
+        str(Path.home() / ".config" / "claude-bughunter" / "emergency-stop.json"),
+    )).expanduser()
+    if not marker.exists():
+        return False
+    try:
+        if marker.is_symlink() or not marker.is_file():
+            return True
+        data = json.loads(marker.read_text(encoding="utf-8"))
+        return not isinstance(data, dict) or data.get("active") is not False
+    except Exception:
+        return True
 
 
 def _walk(fetch_one, url, allow):
@@ -66,6 +85,8 @@ try:
 
     def _get(url, timeout=20, allow=None):
         def one(u):
+            if _emergency_stopped():
+                return 0, None, ("", u, {})
             try:
                 r = _SESS.get(u, timeout=timeout, allow_redirects=False)
                 return (r.status_code, r.headers.get("location"),
@@ -76,6 +97,8 @@ try:
 except ImportError:                          # stdlib fallback
     def _get(url, timeout=20, allow=None):
         def one(u):
+            if _emergency_stopped():
+                return 0, None, ("", u, {})
             try:
                 req = urllib.request.Request(u, headers={"User-Agent": _UA, "Accept-Encoding": "gzip"})
                 r = _OPENER.open(req, timeout=timeout)
