@@ -1,0 +1,60 @@
+# Authorization Evidence and Emergency Stop
+
+BugHunterAI treats a match in `scope.md` as necessary but not sufficient permission to test.
+
+## Required authorization record
+
+Before a target can be approved for network reconnaissance:
+
+1. Open the current program page and policy on the bounty platform.
+2. Confirm the program is active and the exact asset is explicitly authorized for testing.
+3. Capture the current policy text and record the official program and policy HTTPS URLs.
+4. In the Android Workspace screen, enter the program identifier, URLs, policy snapshot, authorized assets, excluded assets, evidence expiry, and reviewer.
+5. Confirm the authorization checkbox. This is an operator attestation; BugHunterAI does not infer permission from public asset lists.
+6. Approve the target only after the API verifies the new evidence against the reviewed scope file.
+
+The API stores the policy snapshot and a SHA-256 digest in the local `.bughunter-authorization/` vault. The evidence record is authenticated with a local integrity key; the audit log records creation and authorization checks. The vault is excluded from Git by `.gitignore`.
+
+Evidence is rejected if it is missing, malformed, expired, more than seven days old, has a changed scope file, has a missing or modified policy snapshot, or fails its record integrity check. A new record must be created after reviewing a changed program policy. This snapshot workflow does not itself fetch or certify the platform's current policy page, so the operator must re-check the official page before creating or renewing evidence.
+
+## Asset matching rules
+
+- A bare host in the evidence list authorizes that exact host only.
+- A wildcard such as `*.example.test` authorizes matching subdomains only.
+- Regex and CIDR rules are supported only when explicitly entered.
+- Explicit out-of-scope rules always win.
+- Every discovered recon host is checked against both `scope.md` and the authorization evidence before DNS resolution or HTTP probing.
+- The live engagement engine receives a narrowed scope derived from the authorization evidence.
+
+Do not add an entire domain, wildcard, or CIDR unless the program policy explicitly authorizes that range. A public asset inventory or a third-party relationship is not proof of authorization.
+
+## API operations
+
+All endpoints require the local API bearer token.
+
+- `POST /authorization/record` creates a policy evidence record from an explicit operator attestation.
+- `POST /targets/approve` requires `target`, `scope_file`, and the repository-relative `authorization_file`.
+- `GET /emergency/status` reports the global stop state.
+- `POST /emergency/stop` activates the global stop.
+- `POST /emergency/reset` clears it after an operator explicitly chooses to resume.
+
+## CLI
+
+Network recon requires the evidence file:
+
+```bash
+cbh recon app.example.test --scope-file scope.md \
+  --authorization-file .bughunter-authorization/RECORD.json
+```
+
+Offline synthetic mock runs do not contact targets and do not require authorization evidence. They must never be confused with a live engagement.
+
+## Global emergency stop
+
+The Android Dashboard's **Emergency Stop — All Network Activity** writes a local stop marker shared by the API, CLI, and engine recon code. It blocks new public discovery and network recon requests; unreadable or malformed stop markers fail closed. An already in-flight network request may finish, but subsequent requests are blocked. Use **Resume Network Activity** only after the operator has reviewed the reason for the stop.
+
+The marker defaults to `~/.config/claude-bughunter/emergency-stop.json`. Set `CBH_EMERGENCY_STOP_FILE` to override it for isolated tests.
+
+## Safety boundary
+
+This evidence workflow is a technical control, not legal advice or a guarantee of immunity. Authorization depends on the current program terms and the exact asset and test type. Destructive tests, denial of service, credential harvesting, data exfiltration, persistence, and automatic report submission remain prohibited by the project safety policy.
