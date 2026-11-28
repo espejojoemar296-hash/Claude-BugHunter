@@ -244,7 +244,7 @@ def create_evidence_record(
             "expires_at": record["expires_at"]}
 
 
-def verify_authorization(
+def _verify_authorization(
     evidence_file: str | Path,
     *,
     target: str,
