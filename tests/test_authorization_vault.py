@@ -89,6 +89,15 @@ class AuthorizationVaultTests(unittest.TestCase):
             verify_authorization(self.vault / result["record_file"],
                                  target="admin.api.example.com", scope_file=self.scope)
 
+    def test_bare_asset_does_not_authorize_child_subdomains(self):
+        result = self.record()
+        with self.assertRaisesRegex(AuthorizationError, "no exact authorized asset"):
+            verify_authorization(
+                self.vault / result["record_file"],
+                target="child.api.example.com",
+                scope_file=self.scope,
+            )
+
     def test_attestation_is_required(self):
         with self.assertRaisesRegex(AuthorizationError, "explicit confirmation"):
             self.record(authorization_confirmed=False)
