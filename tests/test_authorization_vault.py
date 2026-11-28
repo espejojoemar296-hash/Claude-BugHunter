@@ -109,6 +109,17 @@ class AuthorizationVaultTests(unittest.TestCase):
             verify_authorization(record_path, target="api.example.com",
                                  scope_file=self.scope)
 
+    def test_evidence_record_tampering_is_detected(self):
+        result = self.record()
+        record_path = self.vault / result["record_file"]
+        import json
+        record = json.loads(record_path.read_text())
+        record["assets_in_scope"] = ["attacker.example"]
+        record_path.write_text(json.dumps(record))
+        with self.assertRaisesRegex(AuthorizationError, "integrity check failed"):
+            verify_authorization(record_path, target="api.example.com",
+                                 scope_file=self.scope)
+
     def test_attestation_is_required(self):
         with self.assertRaisesRegex(AuthorizationError, "explicit confirmation"):
             self.record(authorization_confirmed=False)
