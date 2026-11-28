@@ -184,6 +184,34 @@ class LocalApiTests(unittest.TestCase):
         self.assertEqual(snapshot["audit_candidates"][0]["trace"], "input -> exec")
         self.assertEqual(snapshot["verification_status_counts"], {"NOT_TESTED": 1})
 
+    def test_global_emergency_stop_endpoint_blocks_until_reset(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "config" / "stop.json"
+            with patch.dict(os.environ, {"CBH_EMERGENCY_STOP_FILE": str(marker)}):
+                body = json.dumps({"reason": "api test"}).encode("utf-8")
+                req = Request(
+                    self.base + "/emergency/stop", data=body, method="POST",
+                    headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
+                )
+                with urlopen(req, timeout=3) as response:
+                    self.assertEqual(response.status, 200)
+                self.assertTrue(marker.is_file())
+                _, state = self.request("/emergency/status")
+                self.assertTrue(state["active"])
+                reset = Request(
+                    self.base + "/emergency/reset", data=b"{}", method="POST",
+                    headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
+                )
+                with urlopen(reset, timeout=3) as response:
+                    self.assertEqual(response.status, 200)
+                _, state = self.request("/emergency/status")
+                self.assertFalse(state["active"])
+
     def test_authorization_record_endpoint_creates_policy_evidence(self):
         import tempfile
         from datetime import datetime, timedelta, timezone
