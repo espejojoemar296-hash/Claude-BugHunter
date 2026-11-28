@@ -358,8 +358,9 @@ def verify_authorization(
     scope_file: str | Path,
     now: datetime | None = None,
     max_age_days: int = MAX_FRESHNESS_DAYS,
+    audit: bool = True,
 ) -> dict:
-    """Verify evidence and append a tamper-evident success/denial audit event."""
+    """Verify evidence; optionally append a tamper-evident audit event."""
     path = Path(evidence_file).expanduser()
     vault = path.parent
     try:
@@ -368,10 +369,12 @@ def verify_authorization(
             now=now, max_age_days=max_age_days,
         )
     except AuthorizationError as exc:
-        _append_audit(vault, "authorization_check", target=target,
-                      outcome="denied", reason=str(exc), create_key=False)
+        if audit:
+            _append_audit(vault, "authorization_check", target=target,
+                          outcome="denied", reason=str(exc), create_key=False)
         raise
-    _append_audit(vault, "authorization_check",
-                  record_id=result.get("record_id", ""), target=target,
-                  outcome="authorized", create_key=False)
+    if audit:
+        _append_audit(vault, "authorization_check",
+                      record_id=result.get("record_id", ""), target=target,
+                      outcome="authorized", create_key=False)
     return result
