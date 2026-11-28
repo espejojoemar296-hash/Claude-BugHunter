@@ -41,7 +41,7 @@ private data class AuditFinding(
 )
 private data class LocalAssessmentFinding(
     val path: String, val line: Int, val category: String, val priority: String,
-    val risk: Int, val status: String, val snippet: String, val guidance: String
+    val risk: Int, val status: String, val snippet: String, val guidance: String, val trace: String
 )
 private data class ApprovedTarget(val file: String, val target: String, val scopeFile: String, val scopePreview: String, val authorizationStatus: String)
 
@@ -55,7 +55,7 @@ private fun parseLocalAssessmentFindings(job: JSONObject): List<LocalAssessmentF
             item.optString("path"), item.optInt("line"), item.optString("category"),
             item.optString("priority", "UNRANKED"), item.optInt("risk_score"),
             item.optString("status", "CANDIDATE_NOT_CONFIRMED"),
-            item.optString("snippet"), item.optString("guidance")
+            item.optString("snippet"), item.optString("guidance"), item.optString("trace")
         ))
     }
     return result
@@ -868,7 +868,7 @@ private fun BugHunterScreen() {
                 val findingQuery = findingSearchQuery.trim()
                 val filteredLocalFindings = localAssessmentFindings.filter { finding ->
                     findingQuery.isBlank() ||
-                        listOf(finding.category, finding.path, finding.priority, finding.status, finding.snippet, finding.guidance, finding.line.toString(), finding.risk.toString())
+                        listOf(finding.category, finding.path, finding.priority, finding.status, finding.snippet, finding.guidance, finding.trace, finding.line.toString(), finding.risk.toString())
                             .any { it.contains(findingQuery, ignoreCase = true) }
                 }
                 val filteredAuditCandidates = auditCandidates.filter { finding ->
@@ -879,7 +879,7 @@ private fun BugHunterScreen() {
                 val visibleLocalFindings = if (showAllLocalFindings) filteredLocalFindings else filteredLocalFindings.take(50)
                 item {
                     Text("LATEST LOCAL ASSESSMENT", style = MaterialTheme.typography.titleMedium)
-                    Text(localAssessmentFindings.size.toString() + " heuristic candidates · P1 review: " +
+                    Text(localAssessmentFindings.size.toString() + " static candidates · P1 review: " +
                         localAssessmentFindings.count { it.priority == "P1_REVIEW" } +
                         " · P2 review: " + localAssessmentFindings.count { it.priority == "P2_REVIEW" } +
                         " · P3 review: " + localAssessmentFindings.count { it.priority == "P3_REVIEW" } +
@@ -920,6 +920,7 @@ private fun BugHunterScreen() {
                                 Text(finding.priority + " · Review score " + finding.risk + " · " + finding.status,
                                     style = MaterialTheme.typography.bodySmall)
                                 if (finding.snippet.isNotBlank()) Text(finding.snippet, style = MaterialTheme.typography.bodySmall)
+                                if (finding.trace.isNotBlank()) Text("Data flow: " + finding.trace, style = MaterialTheme.typography.bodySmall)
                                 if (finding.guidance.isNotBlank()) Text(finding.guidance, style = MaterialTheme.typography.bodySmall)
                             }
                         }
