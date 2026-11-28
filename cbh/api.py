@@ -252,7 +252,7 @@ def _workspace_snapshot():
                             from cbh.authorization import verify_authorization
                             verify_authorization(
                                 authorization_path, target=str(item.get("target") or ""),
-                                scope_file=scope_path,
+                                scope_file=scope_path, audit=False,
                             )
                             authorization_status = "verified"
                         except Exception as exc:
