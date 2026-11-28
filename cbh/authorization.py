@@ -91,6 +91,37 @@ def _record_mac(record: dict, key: bytes) -> str:
     return hmac.new(key, canonical, hashlib.sha256).hexdigest()
 
 
+def _append_audit(vault: Path, action: str, *, record_id: str = "",
+                  target: str = "", outcome: str = "", reason: str = "",
+                  create_key: bool = False) -> None:
+    try:
+        if vault.is_symlink() or not vault.is_dir():
+            return
+        key = _vault_key(vault, create=create_key)
+        audit_path = vault / "audit.jsonl"
+        if audit_path.is_symlink():
+            return
+        event = {
+            "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "action": action,
+            "record_id": record_id[:80],
+            "target": target[:512],
+            "outcome": outcome[:40],
+            "reason": reason[:240],
+        }
+        canonical = json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        event["event_hmac"] = hmac.new(key, canonical, hashlib.sha256).hexdigest()
+        line = (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\\n").encode("utf-8")
+        fd = os.open(str(audit_path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, line)
+        finally:
+            os.close(fd)
+    except (OSError, AuthorizationError):
+        # Audit failure must not turn a denied authorization into an allowed one.
+        return
+
+
 def create_evidence_record(
     *,
     program_id: str,
@@ -206,6 +237,8 @@ def create_evidence_record(
         record_path.chmod(0o600)
     except OSError:
         pass
+    _append_audit(vault, "authorization_record_created", record_id=record_id,
+                  outcome="created", create_key=False)
     return {"record_file": record_path.name, "record_id": record_id,
             "policy_sha256": record["policy_sha256"], "captured_at": captured,
             "expires_at": record["expires_at"]}
@@ -317,3 +350,28 @@ def verify_authorization(
             "program_id": record["program_id"], "policy_sha256": expected_hash,
             "captured_at": record["captured_at"], "expires_at": record["expires_at"],
             "target": target}
+
+def verify_authorization(
+    evidence_file: str | Path,
+    *,
+    target: str,
+    scope_file: str | Path,
+    now: datetime | None = None,
+    max_age_days: int = MAX_FRESHNESS_DAYS,
+) -> dict:
+    """Verify evidence and append a tamper-evident success/denial audit event."""
+    path = Path(evidence_file).expanduser()
+    vault = path.parent
+    try:
+        result = _verify_authorization(
+            evidence_file, target=target, scope_file=scope_file,
+            now=now, max_age_days=max_age_days,
+        )
+    except AuthorizationError as exc:
+        _append_audit(vault, "authorization_check", target=target,
+                      outcome="denied", reason=str(exc), create_key=False)
+        raise
+    _append_audit(vault, "authorization_check",
+                  record_id=result.get("record_id", ""), target=target,
+                  outcome="authorized", create_key=False)
+    return result
