@@ -44,6 +44,11 @@ class AuthorizationVaultTests(unittest.TestCase):
             scope_file=self.scope,
         )
         self.assertTrue(checked["ok"])
+        events = [json.loads(line) for line in (self.vault / "audit.jsonl").read_text().splitlines()]
+        self.assertEqual([event["action"] for event in events],
+                         ["authorization_record_created", "authorization_check"])
+        self.assertEqual(events[-1]["outcome"], "authorized")
+        self.assertTrue(all(event.get("event_hmac") for event in events))
 
     def test_missing_evidence_fails_closed(self):
         with self.assertRaises(AuthorizationError):
