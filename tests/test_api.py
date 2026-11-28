@@ -1,6 +1,7 @@
 import json
 import threading
 import unittest
+from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -201,15 +202,27 @@ class LocalApiTests(unittest.TestCase):
                 encoding="utf-8",
             )
             with patch("cbh.api.Path.cwd", return_value=root):
-                result = _approve_target("app.example.test", "scopes/demo.md")
+                from cbh.authorization import create_evidence_record
+                evidence = create_evidence_record(
+                    program_id="demo", program_url="https://platform.example/programs/demo",
+                    policy_url="https://platform.example/programs/demo/policy",
+                    policy_snapshot="Synthetic test policy allowing app.example.test",
+                    scope_file=scopes / "demo.md", assets_in_scope=["app.example.test"],
+                    assets_out_of_scope=["admin.example.test"],
+                    expires_at=(datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+                    reviewed_by="test", authorization_confirmed=True,
+                    vault_dir=root / ".bughunter-authorization",
+                )
+                auth_file = ".bughunter-authorization/" + evidence["record_file"]
+                result = _approve_target("app.example.test", "scopes/demo.md", auth_file)
                 self.assertEqual(result["target"], "app.example.test")
                 config_path = root / "targets" / "approved" / result["file"]
                 config = json.loads(config_path.read_text(encoding="utf-8"))
                 self.assertEqual(config["scope_file"], "../../scopes/demo.md")
                 with self.assertRaisesRegex(ValueError, "target rejected by scope"):
-                    _approve_target("admin.example.test", "scopes/demo.md")
+                    _approve_target("admin.example.test", "scopes/demo.md", auth_file)
                 with self.assertRaisesRegex(ValueError, "safe relative"):
-                    _approve_target("evil.example.test", "../scope.md")
+                    _approve_target("evil.example.test", "../scope.md", auth_file)
 
     def test_api_refuses_non_loopback_binding(self):
         from cbh.api import serve
