@@ -207,6 +207,7 @@ private fun BugHunterScreen() {
     var telegramConfigured by remember { mutableStateOf(false) }
     var engagementStatus by remember { mutableStateOf("No engagement has been run.") }
     var assessmentStatus by remember { mutableStateOf("No local assessment has been run.") }
+    var emergencyStopStatus by remember { mutableStateOf("Global network stop is not active.") }
     var assessmentRunning by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var activeSection by rememberSaveable { mutableStateOf("Dashboard") }
@@ -657,6 +658,33 @@ private fun BugHunterScreen() {
         }
     }
 
+    fun stopAllNetwork() {
+        if (token.isBlank()) return
+        scope.launch {
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    apiPost("/emergency/stop", token, JSONObject().put("reason", "Android operator emergency stop").toString())
+                }
+                emergencyStopStatus = "GLOBAL STOP ACTIVE — all network recon is blocked."
+                status = response
+            } catch (error: Exception) {
+                emergencyStopStatus = error.message ?: "Could not activate global emergency stop."
+            }
+        }
+    }
+
+    fun resumeNetwork() {
+        if (token.isBlank()) return
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { apiPost("/emergency/reset", token, "{}") }
+                emergencyStopStatus = "Global network stop cleared by operator."
+            } catch (error: Exception) {
+                emergencyStopStatus = error.message ?: "Could not clear global emergency stop."
+            }
+        }
+    }
+
     MaterialTheme {
         Scaffold(
             topBar = { TopAppBar(title = { Text("BugHunter AI · " + activeSection) }) },
@@ -724,7 +752,20 @@ private fun BugHunterScreen() {
                                 onClick = { stopAssessment() },
                                 enabled = connected && assessmentRunning,
                                 modifier = Modifier.fillMaxWidth()
-                            ) { Text("Emergency Stop") }
+                            ) { Text("Stop Local Assessment") }
+                            Text(emergencyStopStatus, style = MaterialTheme.typography.bodySmall,
+                                color = if (emergencyStopStatus.contains("ACTIVE")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                            Button(
+                                onClick = { stopAllNetwork() },
+                                enabled = connected && !busy,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                            ) { Text("Emergency Stop — All Network Activity") }
+                            OutlinedButton(
+                                onClick = { resumeNetwork() },
+                                enabled = connected && !busy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Resume Network Activity") }
                         }
                     }
                 }
