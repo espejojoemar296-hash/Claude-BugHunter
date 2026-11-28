@@ -255,6 +255,14 @@ private fun BugHunterScreen() {
                     val assessment = withContext(Dispatchers.IO) {
                         JSONObject(apiCall("/assessment/status", token))
                     }
+                    val emergency = withContext(Dispatchers.IO) {
+                        JSONObject(apiCall("/emergency/status", token))
+                    }
+                    emergencyStopStatus = if (emergency.optBoolean("active")) {
+                        "GLOBAL STOP ACTIVE — " + emergency.optString("reason", "network activity blocked")
+                    } else {
+                        "Global network stop is not active."
+                    }
                     assessmentRunning = assessment.optString("status") in listOf("queued", "running")
                     localAssessmentFindings = parseLocalAssessmentFindings(assessment)
                     assessmentStatus = when (assessment.optString("status")) {
