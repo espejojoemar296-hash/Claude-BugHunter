@@ -1,0 +1,265 @@
+"""Authorization evidence vault and fail-closed policy verification.
+
+A scope match is necessary but never sufficient authorization. This module keeps
+an immutable-by-convention policy snapshot, hashes it, binds the evidence to the
+scope file and program, and checks expiry plus exact asset allow/deny rules.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+VAULT_DIRNAME = ".bughunter-authorization"
+MAX_POLICY_BYTES = 2 * 1024 * 1024
+MAX_EVIDENCE_BYTES = 256 * 1024
+MAX_FRESHNESS_DAYS = 7
+
+
+class AuthorizationError(ValueError):
+    """Raised when authorization evidence is absent, stale, or invalid."""
+
+
+def _utc(value: str, field: str) -> datetime:
+    if not isinstance(value, str) or not value.strip():
+        raise AuthorizationError(field + " is missing")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise AuthorizationError(field + " is not a valid ISO-8601 timestamp") from exc
+    if parsed.tzinfo is None:
+        raise AuthorizationError(field + " must include a timezone")
+    return parsed.astimezone(timezone.utc)
+
+
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _safe_child(root: Path, value: str) -> Path:
+    if not isinstance(value, str) or not value.strip():
+        raise AuthorizationError("evidence path is missing")
+    relative = Path(value)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise AuthorizationError("evidence path must stay inside the authorization vault")
+    candidate = root / relative
+    if candidate.is_symlink():
+        raise AuthorizationError("authorization vault files must not be symbolic links")
+    resolved = candidate.resolve()
+    if root.resolve() not in resolved.parents:
+        raise AuthorizationError("authorization vault path escaped its directory")
+    return resolved
+
+
+def _load_scope(scope_file: Path):
+    engine_dir = Path(__file__).resolve().parent.parent / "engine"
+    import sys
+    if str(engine_dir) not in sys.path:
+        sys.path.insert(0, str(engine_dir))
+    from scope import _scope_from_md
+    return _scope_from_md(str(scope_file))
+
+
+def create_evidence_record(
+    *,
+    program_id: str,
+    program_url: str,
+    policy_url: str,
+    policy_snapshot: str,
+    scope_file: str | Path,
+    assets_in_scope: list[str],
+    assets_out_of_scope: list[str] | None = None,
+    expires_at: str,
+    reviewed_by: str,
+    authorization_confirmed: bool,
+    vault_dir: str | Path | None = None,
+) -> dict:
+    """Create a local evidence record after an explicit human authorization attestation.
+
+    policy_snapshot must be the exact text captured from the program's current
+    policy. This function does not fetch the policy or infer permission.
+    """
+    if authorization_confirmed is not True:
+        raise AuthorizationError("explicit confirmation of current testing authorization is required")
+    for field, value in (("program_id", program_id), ("reviewed_by", reviewed_by)):
+        if not isinstance(value, str) or not value.strip() or len(value) > 200:
+            raise AuthorizationError(field + " is required")
+    for field, value in (("program_url", program_url), ("policy_url", policy_url)):
+        parsed = urlsplit(value if isinstance(value, str) else "")
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise AuthorizationError(field + " must be an HTTPS URL")
+    if not isinstance(policy_snapshot, str) or not policy_snapshot.strip():
+        raise AuthorizationError("policy snapshot is required")
+    snapshot_bytes = policy_snapshot.encode("utf-8")
+    if len(snapshot_bytes) > MAX_POLICY_BYTES:
+        raise AuthorizationError("policy snapshot exceeds the size limit")
+    if not isinstance(assets_in_scope, list) or not assets_in_scope:
+        raise AuthorizationError("at least one explicitly authorized asset is required")
+    if any(not isinstance(x, str) or not x.strip() or len(x) > 512 for x in assets_in_scope):
+        raise AuthorizationError("authorized asset entries must be non-empty strings")
+    deny = assets_out_of_scope or []
+    if not isinstance(deny, list) or any(not isinstance(x, str) or not x.strip() or len(x) > 512 for x in deny):
+        raise AuthorizationError("out-of-scope asset entries must be non-empty strings")
+    expiry = _utc(expires_at, "expires_at")
+    now = datetime.now(timezone.utc)
+    if expiry <= now:
+        raise AuthorizationError("authorization expiry must be in the future")
+    if expiry > now.replace(year=now.year + 2):
+        raise AuthorizationError("authorization expiry is unreasonably far in the future")
+
+    scope_path = Path(scope_file).expanduser().resolve()
+    if not scope_path.is_file() or scope_path.is_symlink():
+        raise AuthorizationError("a regular reviewed scope file is required")
+    scope_bytes = scope_path.read_bytes()
+    if not scope_bytes or len(scope_bytes) > MAX_POLICY_BYTES:
+        raise AuthorizationError("scope file is empty or exceeds the size limit")
+
+    vault = Path(vault_dir).expanduser().resolve() if vault_dir else scope_path.parent / VAULT_DIRNAME
+    vault.mkdir(parents=True, exist_ok=True)
+    if vault.is_symlink():
+        raise AuthorizationError("authorization vault must not be a symbolic link")
+    try:
+        vault.chmod(0o700)
+    except OSError:
+        pass
+    snapshots = vault / "snapshots"
+    snapshots.mkdir(exist_ok=True)
+    snapshot_name = _sha256(snapshot_bytes) + ".policy.txt"
+    snapshot_path = snapshots / snapshot_name
+    if snapshot_path.exists():
+        if snapshot_path.is_symlink() or _sha256(snapshot_path.read_bytes()) != snapshot_name[:-11]:
+            raise AuthorizationError("existing policy snapshot failed integrity verification")
+    else:
+        with snapshot_path.open("xb") as stream:
+            stream.write(snapshot_bytes)
+        try:
+            snapshot_path.chmod(0o600)
+        except OSError:
+            pass
+
+    record_id = secrets.token_hex(12)
+    captured = now.isoformat(timespec="seconds")
+    record = {
+        "schema_version": 1,
+        "record_id": record_id,
+        "program_id": program_id.strip(),
+        "program_url": program_url,
+        "policy_url": policy_url,
+        "captured_at": captured,
+        "expires_at": expiry.isoformat(timespec="seconds"),
+        "reviewed_by": reviewed_by.strip(),
+        "authorization_confirmed": True,
+        "program_status": "active",
+        "policy_snapshot": "snapshots/" + snapshot_name,
+        "policy_sha256": _sha256(snapshot_bytes),
+        "scope_file_sha256": _sha256(scope_bytes),
+        "assets_in_scope": [x.strip() for x in assets_in_scope],
+        "assets_out_of_scope": [x.strip() for x in deny],
+    }
+    record_path = vault / (record_id + ".json")
+    encoded = (json.dumps(record, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    if len(encoded) > MAX_EVIDENCE_BYTES:
+        raise AuthorizationError("authorization evidence exceeds the size limit")
+    with record_path.open("xb") as stream:
+        stream.write(encoded)
+    try:
+        record_path.chmod(0o600)
+    except OSError:
+        pass
+    return {"record_file": record_path.name, "record_id": record_id,
+            "policy_sha256": record["policy_sha256"], "captured_at": captured,
+            "expires_at": record["expires_at"]}
+
+
+def verify_authorization(
+    evidence_file: str | Path,
+    *,
+    target: str,
+    scope_file: str | Path,
+    now: datetime | None = None,
+    max_age_days: int = MAX_FRESHNESS_DAYS,
+) -> dict:
+    """Return verified authorization details or raise AuthorizationError.
+
+    Both the normal scope engine and the separate evidence asset list must allow
+    the target. Out-of-scope rules always win. The snapshot and scope hashes must
+    still match, and the program/policy evidence must be current.
+    """
+    path = Path(evidence_file).expanduser()
+    if path.is_symlink() or not path.is_file():
+        raise AuthorizationError("authorization evidence is missing or unsafe")
+    if path.stat().st_size > MAX_EVIDENCE_BYTES:
+        raise AuthorizationError("authorization evidence exceeds the size limit")
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise AuthorizationError("authorization evidence is unreadable") from exc
+    if not isinstance(record, dict) or record.get("schema_version") != 1:
+        raise AuthorizationError("unsupported authorization evidence format")
+    if record.get("authorization_confirmed") is not True:
+        raise AuthorizationError("authorization has not been explicitly confirmed")
+    if record.get("program_status") != "active":
+        raise AuthorizationError("program is not marked active")
+    for key in ("program_id", "reviewed_by", "policy_url", "program_url"):
+        if not isinstance(record.get(key), str) or not record[key].strip():
+            raise AuthorizationError("authorization evidence is missing " + key)
+    for key in ("policy_url", "program_url"):
+        parsed = urlsplit(record[key])
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise AuthorizationError(key + " is not a valid HTTPS URL")
+
+    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    captured = _utc(record.get("captured_at"), "captured_at")
+    expiry = _utc(record.get("expires_at"), "expires_at")
+    if captured > current:
+        raise AuthorizationError("authorization evidence timestamp is in the future")
+    if expiry <= current:
+        raise AuthorizationError("authorization evidence has expired")
+    if max_age_days < 1 or max_age_days > MAX_FRESHNESS_DAYS:
+        raise AuthorizationError("maximum evidence age must be between 1 and 7 days")
+    if (current - captured).total_seconds() > max_age_days * 86400:
+        raise AuthorizationError("authorization evidence is stale; review the current program policy")
+
+    scope_path = Path(scope_file).expanduser()
+    if scope_path.is_symlink() or not scope_path.is_file():
+        raise AuthorizationError("reviewed scope file is missing or unsafe")
+    scope_bytes = scope_path.read_bytes()
+    if not hmac.compare_digest(_sha256(scope_bytes), str(record.get("scope_file_sha256") or "")):
+        raise AuthorizationError("scope file changed after authorization evidence was recorded")
+
+    vault = path.parent.resolve()
+    snapshot_path = _safe_child(vault, record.get("policy_snapshot"))
+    if not snapshot_path.is_file():
+        raise AuthorizationError("policy snapshot is missing")
+    snapshot_bytes = snapshot_path.read_bytes()
+    expected_hash = str(record.get("policy_sha256") or "")
+    if not re.fullmatch(r"[a-f0-9]{64}", expected_hash) or not hmac.compare_digest(_sha256(snapshot_bytes), expected_hash):
+        raise AuthorizationError("policy snapshot integrity check failed")
+
+    allow = record.get("assets_in_scope")
+    deny = record.get("assets_out_of_scope", [])
+    if not isinstance(allow, list) or not allow or not isinstance(deny, list):
+        raise AuthorizationError("asset-level authorization rules are missing or invalid")
+    if any(not isinstance(x, str) or not x.strip() for x in allow + deny):
+        raise AuthorizationError("asset-level authorization rules contain invalid entries")
+
+    scope = _load_scope(scope_path)
+    reason = scope.reject_reason(target)
+    if reason:
+        raise AuthorizationError("scope.md rejected target: " + reason)
+    from scope import Scope
+    evidence_scope = Scope(allow, deny, name="authorization-evidence")
+    reason = evidence_scope.reject_reason(target)
+    if reason:
+        raise AuthorizationError("authorization evidence rejected target: " + reason)
+
+    return {"ok": True, "record_id": str(record.get("record_id") or ""),
+            "program_id": record["program_id"], "policy_sha256": expected_hash,
+            "captured_at": record["captured_at"], "expires_at": record["expires_at"],
+            "target": target}
