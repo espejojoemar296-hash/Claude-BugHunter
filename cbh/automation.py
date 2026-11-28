@@ -210,6 +210,10 @@ def watch(interval=21600, once=False, platforms=None,
     print("No exploitation or automatic report submission.")
     while True:
         try:
+            from cbh.safety import emergency_stop_active
+            if emergency_stop_active():
+                print("[autopilot] global emergency stop is active; network discovery is paused")
+                return
             results, warnings = discover(
                 platforms=selected, refresh=True, limit=1000
             )
