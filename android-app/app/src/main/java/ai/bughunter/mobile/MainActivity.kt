@@ -43,7 +43,7 @@ private data class LocalAssessmentFinding(
     val path: String, val line: Int, val category: String, val priority: String,
     val risk: Int, val status: String, val snippet: String, val guidance: String
 )
-private data class ApprovedTarget(val file: String, val target: String, val scopeFile: String, val scopePreview: String)
+private data class ApprovedTarget(val file: String, val target: String, val scopeFile: String, val scopePreview: String, val authorizationStatus: String)
 
 
 private fun parseLocalAssessmentFindings(job: JSONObject): List<LocalAssessmentFinding> {
@@ -339,7 +339,8 @@ private fun BugHunterScreen() {
                     val item = targetArray.getJSONObject(i)
                     targetList.add(ApprovedTarget(
                         item.optString("file"), item.optString("target"), item.optString("scope_file"),
-                        item.optString("scope_preview")
+                        item.optString("scope_preview"),
+                        item.optString("authorization_status", "missing")
                     ))
                 }
                 val latestAssessment = JSONObject(payload[6])
@@ -993,6 +994,9 @@ private fun BugHunterScreen() {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(item.target, style = MaterialTheme.typography.titleSmall)
                             Text(item.scopeFile + " · " + item.file, style = MaterialTheme.typography.bodySmall)
+                            Text("Authorization: " + item.authorizationStatus,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (item.authorizationStatus == "verified") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                             if (item.scopePreview.isNotBlank()) {
                                 Text(item.scopePreview, style = MaterialTheme.typography.bodySmall)
                             } else {
