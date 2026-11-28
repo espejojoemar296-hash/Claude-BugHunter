@@ -518,6 +518,45 @@ def make_handler(token: str):
                 except (ValueError, TypeError) as exc:
                     self._send(400, {"error": str(exc)[:200]})
                 return
+            if route == "/authorization/record":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length < 1 or length > 3 * 1024 * 1024:
+                        raise ValueError("invalid request size")
+                    data = json.loads(self.rfile.read(length).decode("utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError("JSON body must be an object")
+                    from cbh.authorization import create_evidence_record
+                    scope_value = data.get("scope_file")
+                    if not isinstance(scope_value, str) or not scope_value.strip():
+                        raise ValueError("scope_file is required")
+                    scope_relative = Path(scope_value)
+                    if scope_relative.is_absolute() or ".." in scope_relative.parts:
+                        raise ValueError("scope_file must be repository-relative")
+                    scope_candidate = Path.cwd() / scope_relative
+                    if scope_candidate.is_symlink():
+                        raise ValueError("scope_file must not be a symbolic link")
+                    scope_path = scope_candidate.resolve()
+                    if Path.cwd().resolve() not in scope_path.parents:
+                        raise ValueError("scope_file must remain inside the repository")
+                    result = create_evidence_record(
+                        program_id=data.get("program_id"),
+                        program_url=data.get("program_url"),
+                        policy_url=data.get("policy_url"),
+                        policy_snapshot=data.get("policy_snapshot"),
+                        scope_file=scope_path,
+                        assets_in_scope=data.get("assets_in_scope"),
+                        assets_out_of_scope=data.get("assets_out_of_scope", []),
+                        expires_at=data.get("expires_at"),
+                        reviewed_by=data.get("reviewed_by"),
+                        authorization_confirmed=data.get("authorization_confirmed"),
+                        vault_dir=Path.cwd() / ".bughunter-authorization",
+                    )
+                    self._send(201, {"created": True, **result,
+                                     "authorization_file": ".bughunter-authorization/" + result["record_file"]})
+                except (ValueError, TypeError, UnicodeError, json.JSONDecodeError, OSError) as exc:
+                    self._send(400, {"error": str(exc)[:240]})
+                return
             if route == "/targets/approve":
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
