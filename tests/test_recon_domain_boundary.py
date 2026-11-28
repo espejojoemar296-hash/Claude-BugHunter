@@ -2,6 +2,7 @@ import argparse
 import io
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
@@ -20,6 +21,21 @@ class ReconDomainBoundaryTests(unittest.TestCase):
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return str(path)
 
+    def make_authorization(self, scope_file, target):
+        from cbh.authorization import create_evidence_record
+        root = Path(scope_file).parent
+        result = create_evidence_record(
+            program_id="synthetic-recon-fixture",
+            program_url="https://platform.example/programs/fixture",
+            policy_url="https://platform.example/programs/fixture/policy",
+            policy_snapshot="Synthetic policy used only by offline unit tests.",
+            scope_file=scope_file, assets_in_scope=[target],
+            expires_at=(datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+            reviewed_by="test", authorization_confirmed=True,
+            vault_dir=root / ".bughunter-authorization",
+        )
+        return str(root / ".bughunter-authorization" / result["record_file"])
+
     def test_only_authorized_hosts_reach_dns_and_http(self):
         with tempfile.TemporaryDirectory() as scratch:
             scope_file = self.make_scope(
@@ -29,7 +45,7 @@ class ReconDomainBoundaryTests(unittest.TestCase):
             )
             args = argparse.Namespace(
                 target="Example.TEST.", out=str(Path(scratch) / "out"),
-                scope_file=scope_file, proxy=None, burp=False,
+                scope_file=scope_file, authorization_file=self.make_authorization(scope_file, "example.test"), proxy=None, burp=False,
             )
             with patch.object(cli, "configure_proxy_from_args"), redirect_stdout(io.StringIO()):
                 with patch.multiple(
@@ -58,7 +74,7 @@ class ReconDomainBoundaryTests(unittest.TestCase):
             scope_file = self.make_scope(scratch, ["re:^api\\.example\\.test$"])
             args = argparse.Namespace(
                 target="api.example.test", out=str(Path(scratch) / "out"),
-                scope_file=scope_file, proxy=None, burp=False,
+                scope_file=scope_file, authorization_file=self.make_authorization(scope_file, "api.example.test"), proxy=None, burp=False,
             )
             with patch.object(cli, "configure_proxy_from_args"), redirect_stdout(io.StringIO()):
                 with patch.object(
