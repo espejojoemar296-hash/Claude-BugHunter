@@ -12,7 +12,7 @@ import json
 import os
 import re
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -110,17 +110,23 @@ def create_evidence_record(
     now = datetime.now(timezone.utc)
     if expiry <= now:
         raise AuthorizationError("authorization expiry must be in the future")
-    if expiry > now.replace(year=now.year + 2):
+    if expiry - now > timedelta(days=730):
         raise AuthorizationError("authorization expiry is unreasonably far in the future")
 
-    scope_path = Path(scope_file).expanduser().resolve()
-    if not scope_path.is_file() or scope_path.is_symlink():
+    raw_scope_path = Path(scope_file).expanduser()
+    if raw_scope_path.is_symlink():
+        raise AuthorizationError("a regular reviewed scope file is required")
+    scope_path = raw_scope_path.resolve()
+    if not scope_path.is_file():
         raise AuthorizationError("a regular reviewed scope file is required")
     scope_bytes = scope_path.read_bytes()
     if not scope_bytes or len(scope_bytes) > MAX_POLICY_BYTES:
         raise AuthorizationError("scope file is empty or exceeds the size limit")
 
-    vault = Path(vault_dir).expanduser().resolve() if vault_dir else scope_path.parent / VAULT_DIRNAME
+    raw_vault = Path(vault_dir).expanduser() if vault_dir else scope_path.parent / VAULT_DIRNAME
+    if raw_vault.is_symlink():
+        raise AuthorizationError("authorization vault must not be a symbolic link")
+    vault = raw_vault.resolve()
     vault.mkdir(parents=True, exist_ok=True)
     if vault.is_symlink():
         raise AuthorizationError("authorization vault must not be a symbolic link")
@@ -129,6 +135,8 @@ def create_evidence_record(
     except OSError:
         pass
     snapshots = vault / "snapshots"
+    if snapshots.is_symlink():
+        raise AuthorizationError("snapshot directory must not be a symbolic link")
     snapshots.mkdir(exist_ok=True)
     snapshot_name = _sha256(snapshot_bytes) + ".policy.txt"
     snapshot_path = snapshots / snapshot_name
