@@ -181,6 +181,9 @@ def http_get(url: str, timeout: int = 5, headers: dict | None = None,
     through the configured proxy (e.g. Burp) if `configure_http_proxy()` was
     called. Set follow_redirects=False to observe the first response.
     Returns (0, {}, error_msg) on failure."""
+    from cbh.safety import emergency_stop_active
+    if emergency_stop_active():
+        return 0, {}, "emergency stop active"
     req = urllib.request.Request(url, headers=headers or {})
     req.cbh_follow_redirects = follow_redirects
     if _HTTP_OPENER is not None:
@@ -244,7 +247,8 @@ def recon_subdomains_via_crtsh(target: str) -> set[str]:
 
 
 def recon_subdomains_via_subfinder(target: str) -> set[str]:
-    if not has_cmd("subfinder"):
+    from cbh.safety import emergency_stop_active
+    if emergency_stop_active() or not has_cmd("subfinder"):
         return set()
     _, out, _ = run_cmd(["subfinder", "-d", target, "-silent"], timeout=60)
     return {line.strip().lower() for line in out.splitlines() if line.strip()}
@@ -253,6 +257,9 @@ def recon_subdomains_via_subfinder(target: str) -> set[str]:
 def recon_resolve(host: str) -> list[str]:
     """Resolve A records using socket.getaddrinfo (stdlib). Avoids the
     dnsx/httpx segfault issue documented on macOS arm64."""
+    from cbh.safety import emergency_stop_active
+    if emergency_stop_active():
+        return []
     try:
         infos = socket.getaddrinfo(host, None, family=socket.AF_INET)
         return sorted(set(i[4][0] for i in infos))
@@ -263,7 +270,12 @@ def recon_resolve(host: str) -> list[str]:
 def recon_http_probe(host: str) -> dict | None:
     """Fast HTTP probe — try https:// first, fall back to http://. Returns
     a record with code/server/title or None if unreachable."""
+    from cbh.safety import emergency_stop_active
+    if emergency_stop_active():
+        return None
     for scheme in ("https", "http"):
+        if emergency_stop_active():
+            return None
         url = f"{scheme}://{host}/"
         code, headers, body = http_get(url, timeout=4, follow_redirects=False)
         if code == 0:
