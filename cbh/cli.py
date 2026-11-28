@@ -389,12 +389,18 @@ def cmd_recon(args: argparse.Namespace) -> int:
     # A certificate can include SANs from unrelated domains. Treat both
     # passive sources as untrusted before resolving or probing candidates.
     candidates = {_recon_hostname(candidate) for candidate in subs}
-    subs = {
-        host for host in candidates
-        if host is not None
-        and (host == target or host.endswith("." + target))
-        and scope.in_scope_host(host)
-    }
+    authorized_candidates = set()
+    for host in candidates:
+        if host is None or not (host == target or host.endswith("." + target)):
+            continue
+        if not scope.in_scope_host(host):
+            continue
+        try:
+            verify_authorization(authorization_file, target=host, scope_file=scope_path)
+        except Exception:
+            continue
+        authorized_candidates.add(host)
+    subs = authorized_candidates
     if scope.in_scope_host(target):
         subs.add(target)
     (out_dir / "subdomains.txt").write_text("\n".join(sorted(subs)) + "\n", encoding="utf-8")
