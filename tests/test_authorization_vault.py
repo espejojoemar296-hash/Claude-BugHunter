@@ -1,0 +1,102 @@
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from cbh.authorization import (
+    AuthorizationError, create_evidence_record, verify_authorization,
+)
+
+
+class AuthorizationVaultTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.scope = self.root / "scope.md"
+        self.scope.write_text("# Scope\n\n## In Scope\n- example.com\n", encoding="utf-8")
+        self.vault = self.root / ".bughunter-authorization"
+        self.expiry = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def record(self, **overrides):
+        args = dict(
+            program_id="test-program",
+            program_url="https://platform.example/programs/test-program",
+            policy_url="https://platform.example/programs/test-program/policy",
+            policy_snapshot="Current policy: testing api.example.com is permitted.\n",
+            scope_file=self.scope,
+            assets_in_scope=["api.example.com"],
+            assets_out_of_scope=["admin.api.example.com"],
+            expires_at=self.expiry,
+            reviewed_by="local-reviewer",
+            authorization_confirmed=True,
+            vault_dir=self.vault,
+        )
+        args.update(overrides)
+        return create_evidence_record(**args)
+
+    def test_valid_exact_asset_is_authorized(self):
+        result = self.record()
+        checked = verify_authorization(
+            self.vault / result["record_file"], target="api.example.com",
+            scope_file=self.scope,
+        )
+        self.assertTrue(checked["ok"])
+
+    def test_missing_evidence_fails_closed(self):
+        with self.assertRaises(AuthorizationError):
+            verify_authorization(self.vault / "missing.json",
+                                 target="api.example.com", scope_file=self.scope)
+
+    def test_scope_file_change_invalidates_record(self):
+        result = self.record()
+        self.scope.write_text("# Scope\n\n## In Scope\n- example.com\n- other.test\n")
+        with self.assertRaisesRegex(AuthorizationError, "scope file changed"):
+            verify_authorization(self.vault / result["record_file"],
+                                 target="api.example.com", scope_file=self.scope)
+
+    def test_policy_snapshot_tampering_is_detected(self):
+        result = self.record()
+        record_path = self.vault / result["record_file"]
+        import json
+        record = json.loads(record_path.read_text())
+        snapshot = self.vault / record["policy_snapshot"]
+        snapshot.write_text("changed policy")
+        with self.assertRaisesRegex(AuthorizationError, "integrity check failed"):
+            verify_authorization(record_path, target="api.example.com",
+                                 scope_file=self.scope)
+
+    def test_expired_evidence_fails_closed(self):
+        result = self.record()
+        with self.assertRaisesRegex(AuthorizationError, "expired"):
+            verify_authorization(
+                self.vault / result["record_file"], target="api.example.com",
+                scope_file=self.scope,
+                now=datetime.now(timezone.utc) + timedelta(days=3),
+            )
+
+    def test_unlisted_asset_is_denied(self):
+        result = self.record()
+        with self.assertRaisesRegex(AuthorizationError, "rejected target"):
+            verify_authorization(self.vault / result["record_file"],
+                                 target="other.example.com", scope_file=self.scope)
+
+    def test_deny_rule_wins(self):
+        result = self.record()
+        with self.assertRaisesRegex(AuthorizationError, "rejected target"):
+            verify_authorization(self.vault / result["record_file"],
+                                 target="admin.api.example.com", scope_file=self.scope)
+
+    def test_attestation_is_required(self):
+        with self.assertRaisesRegex(AuthorizationError, "explicit confirmation"):
+            self.record(authorization_confirmed=False)
+
+    def test_timezone_is_required(self):
+        with self.assertRaisesRegex(AuthorizationError, "timezone"):
+            self.record(expires_at="2030-01-01T00:00:00")
+
+
+if ( __name__ == "__main__" ):
+    unittest.main()
