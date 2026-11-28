@@ -178,9 +178,18 @@ def scan_approved_targets(approved_dir):
             reason = scope.reject_reason(target)
             if reason:
                 raise ValueError(f"scope rejected target: {reason}")
+            authorization_value = config.get("authorization_file")
+            if not isinstance(authorization_value, str) or not authorization_value.strip():
+                raise ValueError("authorization_file missing; scope match is not authorization")
+            authorization_path = (config_path.parent / authorization_value).resolve()
+            if config_path.parent.resolve() not in authorization_path.parents or authorization_path.is_symlink():
+                raise ValueError("authorization evidence path is unsafe")
+            from cbh.authorization import verify_authorization
+            verify_authorization(authorization_path, target=target, scope_file=scope_path)
             print(f"[approved recon] starting {target}")
             args = SimpleNamespace(
-                target=target, scope_file=str(scope_path), out=None,
+                target=target, scope_file=str(scope_path),
+                authorization_file=str(authorization_path), out=None,
                 proxy=None, burp=False,
             )
             code = cli.cmd_recon(args)
