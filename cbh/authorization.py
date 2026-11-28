@@ -111,7 +111,7 @@ def _append_audit(vault: Path, action: str, *, record_id: str = "",
         }
         canonical = json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         event["event_hmac"] = hmac.new(key, canonical, hashlib.sha256).hexdigest()
-        line = (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\\n").encode("utf-8")
+        line = (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
         fd = os.open(str(audit_path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         try:
             os.write(fd, line)
