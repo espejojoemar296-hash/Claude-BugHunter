@@ -73,16 +73,17 @@ def run_approved_engagement(config_path, *, max_hunts=10, parallel=2,
         raise ValueError(f"scope file not found: {scope_file}")
 
     scope, seeds = _engine_scope(scope_file, config)
-    authorization_value = config.get("authorization_file")
-    if not isinstance(authorization_value, str) or not authorization_value.strip():
-        raise ValueError("authorization_file is required; scope.md alone is not authorization")
-    authorization_path = (config_path.parent / authorization_value).resolve()
-    repository_root = config_path.parents[2]
-    if repository_root not in authorization_path.parents or authorization_path.is_symlink():
-        raise ValueError("authorization evidence must remain inside the repository")
-    from cbh.authorization import verify_authorization
-    for seed in seeds:
-        verify_authorization(authorization_path, target=seed, scope_file=scope_file)
+    if not mock:
+        authorization_value = config.get("authorization_file")
+        if not isinstance(authorization_value, str) or not authorization_value.strip():
+            raise ValueError("authorization_file is required; scope.md alone is not authorization")
+        authorization_path = (config_path.parent / authorization_value).resolve()
+        repository_root = config_path.parents[2]
+        if repository_root not in authorization_path.parents or authorization_path.is_symlink():
+            raise ValueError("authorization evidence must remain inside the repository")
+        from cbh.authorization import verify_authorization
+        for seed in seeds:
+            verify_authorization(authorization_path, target=seed, scope_file=scope_file)
     if ai_hunt and not mock and shutil.which("claude") is None:
         raise RuntimeError(
             "AI hunting was requested, but Claude Code is not installed. "
