@@ -464,6 +464,9 @@ def make_handler(token: str):
             route = urlparse(self.path).path
             if route == "/health":
                 self._send(200, {"ok": True, "service": "claude-bughunter", "api": 1})
+            elif route == "/emergency/status":
+                from cbh.safety import emergency_stop_status
+                self._send(200, emergency_stop_status())
             elif route == "/opportunities":
                 query = parse_qs(urlparse(self.path).query)
                 try:
@@ -496,6 +499,32 @@ def make_handler(token: str):
             if not self._authorized():
                 return
             route = urlparse(self.path).path
+            if route == "/emergency/stop":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length < 0 or length > 2048:
+                        raise ValueError("invalid request size")
+                    data = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
+                    if not isinstance(data, dict):
+                        raise ValueError("JSON body must be an object")
+                    from cbh.safety import engage_emergency_stop
+                    state = engage_emergency_stop(str(data.get("reason") or "operator requested emergency stop"))
+                    self._send(200, {"stop_requested": True, **state})
+                except (ValueError, TypeError, UnicodeError, json.JSONDecodeError, OSError) as exc:
+                    self._send(400, {"error": str(exc)[:200]})
+                return
+            if route == "/emergency/reset":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length < 0 or length > 1024:
+                        raise ValueError("invalid request size")
+                    if length:
+                        self.rfile.read(length)
+                    from cbh.safety import clear_emergency_stop
+                    self._send(200, clear_emergency_stop())
+                except (ValueError, OSError) as exc:
+                    self._send(400, {"error": str(exc)[:200]})
+                return
             if route == "/assessment/start":
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
