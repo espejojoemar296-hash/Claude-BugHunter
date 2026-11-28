@@ -228,19 +228,42 @@ def _workspace_snapshot():
                 if isinstance(item, dict):
                     scope_value = str(item.get("scope_file") or "")
                     scope_preview = ""
+                    scope_path = None
                     if scope_value:
-                        scope_path = (path.parent / scope_value).resolve()
-                        if root == scope_path or root in scope_path.parents:
+                        scope_candidate = path.parent / scope_value
+                        if not scope_candidate.is_symlink():
+                            scope_path = scope_candidate.resolve()
+                        if scope_path and (root == scope_path or root in scope_path.parents):
                             try:
                                 if scope_path.is_file():
                                     scope_preview = scope_path.read_text(encoding="utf-8")[:3000]
                             except (OSError, UnicodeError):
                                 scope_preview = "[scope file could not be read]"
+                    authorization_value = str(item.get("authorization_file") or "")
+                    authorization_status = "missing"
+                    if authorization_value and scope_path and root in scope_path.parents:
+                        try:
+                            authorization_candidate = path.parent / authorization_value
+                            if authorization_candidate.is_symlink():
+                                raise ValueError("authorization evidence is a symbolic link")
+                            authorization_path = authorization_candidate.resolve()
+                            if root not in authorization_path.parents or not authorization_path.is_file():
+                                raise ValueError("authorization evidence is missing or outside the repository")
+                            from cbh.authorization import verify_authorization
+                            verify_authorization(
+                                authorization_path, target=str(item.get("target") or ""),
+                                scope_file=scope_path,
+                            )
+                            authorization_status = "verified"
+                        except Exception as exc:
+                            authorization_status = "blocked: " + str(exc)[:160]
                     approved.append({
                         "file": path.name,
                         "target": str(item.get("target") or ""),
                         "scope_file": scope_value,
                         "scope_preview": scope_preview,
+                        "authorization_file": authorization_value,
+                        "authorization_status": authorization_status,
                     })
             except (OSError, UnicodeError, json.JSONDecodeError):
                 approved.append({"file": path.name, "target": "", "scope_file": ""})
