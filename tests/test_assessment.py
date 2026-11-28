@@ -44,11 +44,11 @@ class AssessmentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "route.py").write_text(
-                "from flask import request\\n"
-                "def handler(cursor):\\n"
-                "    name = request.args.get('name')\\n"
-                "    query = f\\\"SELECT * FROM users WHERE name = '{name}'\\\"\\n"
-                "    cursor.execute(query)\\n",
+                "from flask import request\n"
+                "def handler(cursor):\n"
+                "    name = request.args.get('name')\n"
+                "    query = f\"SELECT * FROM users WHERE name = '{name}'\"\n"
+                "    cursor.execute(query)\n",
                 encoding="utf-8",
             )
             result = assessment._scan(root, "ast-taint-test")
