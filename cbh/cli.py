@@ -336,7 +336,21 @@ def cmd_recon(args: argparse.Namespace) -> int:
     for warning in getattr(scope, "warnings", []):
         say(f"[scope warning] {warning}")
 
-    # Fail closed: the root target itself must be explicitly authorized.
+    # A scope match alone is not proof of permission. Require fresh, hash-checked
+    # program-policy evidence and an explicit asset-level authorization record.
+    authorization_file = getattr(args, "authorization_file", None)
+    if not authorization_file:
+        print("[error] authorization evidence is required; scope.md alone is not authorization",
+              file=sys.stderr)
+        return 1
+    try:
+        from cbh.authorization import verify_authorization
+        verify_authorization(authorization_file, target=target, scope_file=scope_path)
+    except Exception as exc:
+        print(f"[error] authorization denied: {exc}", file=sys.stderr)
+        return 1
+
+    # Fail closed: the root target itself must also pass the normal scope engine.
     # Do this before creating output or making any network-related calls.
     reason = scope.reject_reason(target)
     if reason:
@@ -1418,6 +1432,8 @@ def main() -> int:
     p_recon.add_argument("--out", help="output directory for recon/<target>/ "
                          "(default: repo recon/ in a clone, ./recon/ when installed)")
     p_recon.add_argument("--scope-file", help="engagement scope.md (default: ./scope.md)")
+    p_recon.add_argument("--authorization-file", required=True,
+                         help="fresh authorization evidence JSON created from the current program policy")
     _add_proxy_args(p_recon)
     p_recon.set_defaults(func=cmd_recon)
 
