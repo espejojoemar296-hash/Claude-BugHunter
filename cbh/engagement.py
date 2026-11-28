@@ -84,6 +84,22 @@ def run_approved_engagement(config_path, *, max_hunts=10, parallel=2,
         from cbh.authorization import verify_authorization
         for seed in seeds:
             verify_authorization(authorization_path, target=seed, scope_file=scope_file)
+        authorization_record = json.loads(authorization_path.read_text(encoding="utf-8"))
+        # Narrow the engine's live scope to the separately authorized asset list.
+        # Bare host entries become exact-host regex rules; only explicit wildcards,
+        # regexes, and CIDRs retain broader matching semantics.
+        import ipaddress
+        authorized_rules = []
+        for asset in authorization_record["assets_in_scope"]:
+            rule = str(asset).strip()
+            if rule.startswith(("re:", "*.")) or "/" in rule:
+                authorized_rules.append(rule)
+            else:
+                parsed_asset = urlsplit(rule if "://" in rule else "https://" + rule)
+                host = (parsed_asset.hostname or "").lower().rstrip(".")
+                if not host:
+                    raise ValueError("authorization evidence contains an invalid asset")
+                authorized_rules.append("re:^" + re.escape(host) + "$")
     if ai_hunt and not mock and shutil.which("claude") is None:
         raise RuntimeError(
             "AI hunting was requested, but Claude Code is not installed. "
@@ -99,8 +115,9 @@ def run_approved_engagement(config_path, *, max_hunts=10, parallel=2,
     generated_scope = generated_scope_dir / f"{safe_name}-{run_id}.json"
     generated_scope.write_text(json.dumps({
         "name": safe_name,
-        "in_scope": scope.in_scope,
-        "out_of_scope": scope.out_of_scope,
+        "in_scope": authorized_rules if not mock else scope.in_scope,
+        "out_of_scope": (scope.out_of_scope + authorization_record.get("assets_out_of_scope", []))
+            if not mock else scope.out_of_scope,
         "seeds": seeds,
     }, indent=2) + "\n", encoding="utf-8")
 
