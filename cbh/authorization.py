@@ -253,11 +253,27 @@ def verify_authorization(
     reason = scope.reject_reason(target)
     if reason:
         raise AuthorizationError("scope.md rejected target: " + reason)
-    from scope import Scope
-    evidence_scope = Scope(allow, deny, name="authorization-evidence")
-    reason = evidence_scope.reject_reason(target)
-    if reason:
-        raise AuthorizationError("authorization evidence rejected target: " + reason)
+    # Evidence assets are exact hosts unless the policy explicitly uses a
+    # wildcard, regex, or CIDR. A bare host must not silently authorize children.
+    from scope import _host_of, _match, _normalize_rule
+    host = _host_of(target)
+    if not host:
+        raise AuthorizationError("authorization evidence rejected an invalid target host")
+
+    def evidence_match(rule):
+        normalized = _normalize_rule(rule)
+        if normalized[:3].lower() == "re:" or normalized.startswith("*.") or "/" in normalized:
+            return _match(normalized, host)
+        try:
+            candidate = normalized.encode("idna").decode("ascii").lower().rstrip(".")
+        except UnicodeError:
+            return False
+        return host == candidate
+
+    if any(evidence_match(rule) for rule in deny):
+        raise AuthorizationError("authorization evidence rejected target: explicit out-of-scope asset")
+    if not any(evidence_match(rule) for rule in allow):
+        raise AuthorizationError("authorization evidence rejected target: no exact authorized asset match")
 
     return {"ok": True, "record_id": str(record.get("record_id") or ""),
             "program_id": record["program_id"], "policy_sha256": expected_hash,
