@@ -184,6 +184,40 @@ class LocalApiTests(unittest.TestCase):
         self.assertEqual(snapshot["audit_candidates"][0]["trace"], "input -> exec")
         self.assertEqual(snapshot["verification_status_counts"], {"NOT_TESTED": 1})
 
+    def test_authorization_record_endpoint_creates_policy_evidence(self):
+        import tempfile
+        from datetime import datetime, timedelta, timezone
+        from pathlib import Path
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "scope.md").write_text(
+                "## In scope\\n- app.example.test\\n", encoding="utf-8"
+            )
+            body = json.dumps({
+                "program_id": "demo",
+                "program_url": "https://platform.example/programs/demo",
+                "policy_url": "https://platform.example/programs/demo/policy",
+                "policy_snapshot": "Synthetic API test policy.",
+                "scope_file": "scope.md",
+                "assets_in_scope": ["app.example.test"],
+                "assets_out_of_scope": ["admin.example.test"],
+                "expires_at": (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+                "reviewed_by": "test",
+                "authorization_confirmed": True,
+            }).encode("utf-8")
+            req = Request(
+                self.base + "/authorization/record", data=body, method="POST",
+                headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
+            )
+            with patch("cbh.api.Path.cwd", return_value=root):
+                with urlopen(req, timeout=3) as response:
+                    self.assertEqual(response.status, 201)
+                    payload = json.loads(response.read().decode("utf-8"))
+                self.assertTrue((root / payload["authorization_file"]).is_file())
+                self.assertTrue(payload["created"])
+
     def test_target_approval_requires_matching_reviewed_scope(self):
         import tempfile
         from pathlib import Path
