@@ -66,6 +66,31 @@ def _load_scope(scope_file: Path):
     return _scope_from_md(str(scope_file))
 
 
+def _vault_key(vault: Path, *, create: bool) -> bytes:
+    key_path = vault / ".integrity-key"
+    if key_path.is_symlink():
+        raise AuthorizationError("authorization integrity key must not be a symbolic link")
+    if key_path.exists():
+        key = key_path.read_bytes()
+        if len(key) != 32:
+            raise AuthorizationError("authorization integrity key is invalid")
+        return key
+    if not create:
+        raise AuthorizationError("authorization integrity key is missing")
+    key = secrets.token_bytes(32)
+    fd = os.open(str(key_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(key)
+    return key
+
+
+def _record_mac(record: dict, key: bytes) -> str:
+    unsigned = dict(record)
+    unsigned.pop("record_hmac", None)
+    canonical = json.dumps(unsigned, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return hmac.new(key, canonical, hashlib.sha256).hexdigest()
+
+
 def create_evidence_record(
     *,
     program_id: str,
@@ -170,6 +195,7 @@ def create_evidence_record(
         "assets_in_scope": [x.strip() for x in assets_in_scope],
         "assets_out_of_scope": [x.strip() for x in deny],
     }
+    record["record_hmac"] = _record_mac(record, _vault_key(vault, create=True))
     record_path = vault / (record_id + ".json")
     encoded = (json.dumps(record, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     if len(encoded) > MAX_EVIDENCE_BYTES:
@@ -212,6 +238,10 @@ def verify_authorization(
         raise AuthorizationError("unsupported authorization evidence format")
     if record.get("authorization_confirmed") is not True:
         raise AuthorizationError("authorization has not been explicitly confirmed")
+    key = _vault_key(path.parent.resolve(), create=False)
+    expected_mac = _record_mac(record, key)
+    if not hmac.compare_digest(expected_mac, str(record.get("record_hmac") or "")):
+        raise AuthorizationError("authorization evidence integrity check failed")
     if record.get("program_status") != "active":
         raise AuthorizationError("program is not marked active")
     for key in ("program_id", "reviewed_by", "policy_url", "program_url"):
