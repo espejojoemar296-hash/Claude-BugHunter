@@ -67,6 +67,16 @@ def _triage(item):
         "possible_private_key": 90,
         "possible_aws_access_key": 85,
         "possible_token_assignment": 80,
+        "tainted_dynamic_execution": 95,
+        "tainted_command_execution": 95,
+        "tainted_sql_query": 90,
+        "tainted_ssrf_request": 90,
+        "unsafe_pickle_load": 90,
+        "weak_jwt_verification": 85,
+        "unsafe_yaml_load": 80,
+        "tainted_template_render": 80,
+        "tainted_file_path": 75,
+        "shell_true_command_execution": 75,
         "command_execution": 75,
         "dynamic_code_execution": 70,
         "sql_string_concatenation": 65,
@@ -76,7 +86,7 @@ def _triage(item):
     score = scores.get(category, 10)
     item["risk_score"] = score
     item["priority"] = "P1_REVIEW" if score >= 80 else "P2_REVIEW" if score >= 60 else "P3_REVIEW"
-    item["confidence"] = "heuristic_only"
+    item.setdefault("confidence", "heuristic_only")
     item["triage_note"] = "Review priority only; this pattern is not proof of a vulnerability."
     return item
 
@@ -120,6 +130,24 @@ def _scan(root, aid):
                             item["deduplication_key"] = _key(item)
                             findings.append(item)
                     if len(findings) >= 1000: break
+                if path.suffix.lower() == ".py" and len(findings) < 1000 and not _STOP.is_set():
+                    from cbh.ast_analysis import analyze_python
+                    for candidate in analyze_python(text):
+                        item = {
+                            "path": rel,
+                            "line": candidate["line"],
+                            "category": candidate["category"],
+                            "severity": "review",
+                            "status": "CANDIDATE_NOT_CONFIRMED",
+                            "snippet": _redact(candidate["snippet"]),
+                            "guidance": candidate["guidance"],
+                            "trace": candidate["trace"],
+                            "confidence": candidate["confidence"],
+                        }
+                        item["deduplication_key"] = _key(item)
+                        findings.append(item)
+                        if len(findings) >= 1000:
+                            break
             except (OSError, UnicodeError, zipfile.BadZipFile, KeyError, ElementTree.ParseError):
                 skipped += 1
             if scanned >= _MAX_FILES or len(findings) >= 1000: break
@@ -135,8 +163,11 @@ def _simulate(findings):
     cats = {x["category"] for x in findings}
     paths = []
     candidates = [
-        ({"command_execution", "dynamic_code_execution"}, "Untrusted input to code or command execution", "Potential execution with application privileges if an attacker-controlled input path exists.", "Reasoning only; no code or payload executed."),
-        ({"sql_string_concatenation"}, "Input to dynamically assembled SQL", "Potential query manipulation if input is attacker-controlled and not parameterized.", "Synthetic scenario only; no database connection or query executed."),
+        ({"command_execution", "dynamic_code_execution", "tainted_dynamic_execution", "tainted_command_execution", "shell_true_command_execution"}, "Untrusted input to code or command execution", "Potential execution with application privileges if an attacker-controlled input path exists.", "Reasoning only; no code or payload executed."),
+        ({"sql_string_concatenation", "tainted_sql_query"}, "Input to dynamically assembled SQL", "Potential query manipulation if input is attacker-controlled and not parameterized.", "Synthetic scenario only; no database connection or query executed."),
+        ({"tainted_ssrf_request"}, "Untrusted input controls an outbound request", "Potential server-side request forgery if destination validation and redirect checks are insufficient.", "Static data-flow candidate only; no network request generated."),
+        ({"tainted_file_path"}, "Untrusted input controls a file path", "Potential path traversal or unauthorized file access if canonical path containment is missing.", "Static data-flow candidate only; no file was opened."),
+        ({"unsafe_pickle_load", "unsafe_yaml_load"}, "Untrusted data reaches unsafe deserialization", "Potential code execution or object construction if attacker-controlled serialized data is accepted.", "Static source review only; no deserialization performed."),
         ({"weak_tls_verification"}, "TLS peer verification disabled", "Potential interception exposure if used across a production trust boundary.", "Configuration review only; no network traffic generated."),
     ]
     for required, name, impact, validation in candidates:
@@ -175,7 +206,7 @@ def _worker(root, state):
         lines = ["# BugHunterAI Local Assessment Draft", "", "> Draft only. Heuristic candidates are not confirmed vulnerabilities.", "> Priority scores rank manual review effort; they do not establish exploitability.", "> Local-only run: no target was contacted and no target code was executed.", "", "## Summary", "", "- Files scanned: " + str(result["files_scanned"]), "- Files skipped: " + str(result["files_skipped"]), "- Candidate findings: " + str(len(result["findings"])), "- Priority counts: " + json.dumps(priority_counts, sort_keys=True), "- Network requests: 0", "", "## Findings", ""]
         if not result["findings"]: lines.append("No candidate patterns detected by enabled checks.")
         for item in result["findings"]:
-            lines.extend(["### " + item["category"], "", "- Location: " + item["path"] + ":" + str(item["line"]), "- Review priority: " + item["priority"] + " (score " + str(item["risk_score"]) + ")", "- Confidence: heuristic only", "- Status: " + item["status"], "- Evidence: " + item["snippet"], "- Review: " + item["guidance"], ""])
+            lines.extend(["### " + item["category"], "", "- Location: " + item["path"] + ":" + str(item["line"]), "- Review priority: " + item["priority"] + " (score " + str(item["risk_score"]) + ")", "- Confidence: heuristic only", "- Status: " + item["status"], "- Evidence: " + item["snippet"], "- Data-flow trace: " + item.get("trace", "not available"), "- Review: " + item["guidance"], ""])
         lines.extend(["## Offline impact simulation", ""])
         if not state["simulation"]["paths"]: lines.append("No synthetic impact paths generated from these candidates.")
         for item in state["simulation"]["paths"]:
