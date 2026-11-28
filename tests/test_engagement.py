@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,11 +15,23 @@ class ApprovedEngagementTests(unittest.TestCase):
             "# Scope - local test\n\n## In scope\n- localhost\n\n## Out of scope\n- admin.localhost\n",
             encoding="utf-8",
         )
+        from cbh.authorization import create_evidence_record
+        evidence = create_evidence_record(
+            program_id="local-test",
+            program_url="https://platform.example/programs/local-test",
+            policy_url="https://platform.example/programs/local-test/policy",
+            policy_snapshot="Synthetic local fixture policy allowing localhost.",
+            scope_file=scope, assets_in_scope=["localhost"],
+            expires_at=(datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+            reviewed_by="test", authorization_confirmed=True,
+            vault_dir=root / ".bughunter-authorization",
+        )
         config = root / "approved.json"
         config.write_text(json.dumps({
             "name": "local-test",
             "target": target,
             "scope_file": "scope.md",
+            "authorization_file": ".bughunter-authorization/" + evidence["record_file"],
             "seeds": ["http://localhost:3002"],
         }), encoding="utf-8")
         return config
