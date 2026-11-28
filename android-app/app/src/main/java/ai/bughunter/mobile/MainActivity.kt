@@ -189,6 +189,15 @@ private fun BugHunterScreen() {
     var ledgerProgram by remember { mutableStateOf("") }
     var targetInput by remember { mutableStateOf("") }
     var scopeFileInput by remember { mutableStateOf("") }
+    var programIdInput by remember { mutableStateOf("") }
+    var programUrlInput by remember { mutableStateOf("") }
+    var policyUrlInput by remember { mutableStateOf("") }
+    var policySnapshotInput by remember { mutableStateOf("") }
+    var authorizedAssetsInput by remember { mutableStateOf("") }
+    var excludedAssetsInput by remember { mutableStateOf("") }
+    var authorizationExpiryInput by remember { mutableStateOf("") }
+    var reviewerInput by remember { mutableStateOf("") }
+    var authorizationConfirmed by remember { mutableStateOf(false) }
     var discoveryStatus by remember { mutableStateOf("No discovery run yet.") }
     var findings by remember { mutableStateOf(listOf<WorkspaceFile>()) }
     var evidence by remember { mutableStateOf(listOf<WorkspaceFile>()) }
@@ -509,25 +518,58 @@ private fun BugHunterScreen() {
             status = "Connect to the Termux engine first."
             return
         }
-        if (targetInput.isBlank() || scopeFileInput.isBlank()) {
-            status = "Enter a target and the path to its reviewed scope Markdown file."
+        if (targetInput.isBlank() || scopeFileInput.isBlank() || programIdInput.isBlank() ||
+            programUrlInput.isBlank() || policyUrlInput.isBlank() || policySnapshotInput.isBlank() ||
+            authorizedAssetsInput.isBlank() || authorizationExpiryInput.isBlank() ||
+            reviewerInput.isBlank() || !authorizationConfirmed) {
+            status = "Complete the policy evidence and explicitly confirm current program authorization first."
             return
         }
         busy = true
         scope.launch {
             var shouldRefresh = false
             try {
-                val body = JSONObject()
+                val assetsIn = org.json.JSONArray()
+                authorizedAssetsInput.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.forEach { assetsIn.put(it) }
+                val assetsOut = org.json.JSONArray()
+                excludedAssetsInput.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.forEach { assetsOut.put(it) }
+                val evidenceBody = JSONObject()
+                    .put("program_id", programIdInput.trim())
+                    .put("program_url", programUrlInput.trim())
+                    .put("policy_url", policyUrlInput.trim())
+                    .put("policy_snapshot", policySnapshotInput)
+                    .put("scope_file", scopeFileInput.trim())
+                    .put("assets_in_scope", assetsIn)
+                    .put("assets_out_of_scope", assetsOut)
+                    .put("expires_at", authorizationExpiryInput.trim())
+                    .put("reviewed_by", reviewerInput.trim())
+                    .put("authorization_confirmed", true)
+                    .toString()
+                val evidenceResponse = withContext(Dispatchers.IO) {
+                    apiPost("/authorization/record", token, evidenceBody)
+                }
+                val evidence = JSONObject(evidenceResponse)
+                val approvalBody = JSONObject()
                     .put("target", targetInput.trim())
                     .put("scope_file", scopeFileInput.trim())
+                    .put("authorization_file", evidence.optString("authorization_file"))
                     .toString()
                 val response = withContext(Dispatchers.IO) {
-                    apiPost("/targets/approve", token, body)
+                    apiPost("/targets/approve", token, approvalBody)
                 }
                 val result = JSONObject(response)
-                status = "Scope validated. Approved target saved: " + result.optString("file")
+                status = "Policy evidence verified. Authorized target saved: " + result.optString("file")
                 targetInput = ""
                 scopeFileInput = ""
+                programIdInput = ""
+                programUrlInput = ""
+                policyUrlInput = ""
+                policySnapshotInput = ""
+                authorizedAssetsInput = ""
+                excludedAssetsInput = ""
+                authorizationExpiryInput = ""
+                reviewerInput = ""
+                authorizationConfirmed = false
                 shouldRefresh = true
             } catch (error: Exception) {
                 status = error.message ?: "Could not approve target."
@@ -890,13 +932,55 @@ private fun BugHunterScreen() {
                                 label = { Text("Reviewed scope file (e.g. scopes/program.md)") },
                                 modifier = Modifier.fillMaxWidth(), singleLine = true
                             )
-                            Text("The local scope engine must accept the target before an approval file is created. This does not start recon.",
+                            OutlinedTextField(
+                                value = programIdInput, onValueChange = { programIdInput = it },
+                                label = { Text("Program identifier") }, modifier = Modifier.fillMaxWidth(), singleLine = true
+                            )
+                            OutlinedTextField(
+                                value = programUrlInput, onValueChange = { programUrlInput = it },
+                                label = { Text("Official program URL (HTTPS)") }, modifier = Modifier.fillMaxWidth(), singleLine = true
+                            )
+                            OutlinedTextField(
+                                value = policyUrlInput, onValueChange = { policyUrlInput = it },
+                                label = { Text("Current policy URL (HTTPS)") }, modifier = Modifier.fillMaxWidth(), singleLine = true
+                            )
+                            OutlinedTextField(
+                                value = policySnapshotInput, onValueChange = { policySnapshotInput = it },
+                                label = { Text("Paste current policy text snapshot") },
+                                modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 8
+                            )
+                            OutlinedTextField(
+                                value = authorizedAssetsInput, onValueChange = { authorizedAssetsInput = it },
+                                label = { Text("Explicitly authorized assets (one per line; exact hosts)") },
+                                modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 5
+                            )
+                            OutlinedTextField(
+                                value = excludedAssetsInput, onValueChange = { excludedAssetsInput = it },
+                                label = { Text("Explicitly excluded assets (one per line)") },
+                                modifier = Modifier.fillMaxWidth(), minLines = 1, maxLines = 4
+                            )
+                            OutlinedTextField(
+                                value = authorizationExpiryInput, onValueChange = { authorizationExpiryInput = it },
+                                label = { Text("Authorization expiry (ISO-8601 with timezone)") },
+                                placeholder = { Text("2026-12-01T23:59:00+08:00") },
+                                modifier = Modifier.fillMaxWidth(), singleLine = true
+                            )
+                            OutlinedTextField(
+                                value = reviewerInput, onValueChange = { reviewerInput = it },
+                                label = { Text("Reviewed by") }, modifier = Modifier.fillMaxWidth(), singleLine = true
+                            )
+                            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                Checkbox(checked = authorizationConfirmed, onCheckedChange = { authorizationConfirmed = it })
+                                Text("I verified the current program policy and am authorized to test these exact assets.")
+                            }
+                            Text("The app stores a policy snapshot and integrity-protected evidence. Scope matching alone never grants permission. Recon remains blocked until this evidence is valid.",
                                 style = MaterialTheme.typography.bodySmall)
                             Button(
                                 onClick = { approveTarget() },
-                                enabled = connected && !busy && targetInput.isNotBlank() && scopeFileInput.isNotBlank(),
+                                enabled = connected && !busy && authorizationConfirmed &&
+                                    targetInput.isNotBlank() && scopeFileInput.isNotBlank(),
                                 modifier = Modifier.fillMaxWidth()
-                            ) { Text("Validate scope & approve target") }
+                            ) { Text("Save policy evidence & approve exact target") }
                         }
                     }
                 }
