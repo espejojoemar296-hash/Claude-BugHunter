@@ -16,6 +16,8 @@ def stop_path() -> Path:
 
 def emergency_stop_active() -> bool:
     path = stop_path()
+    if path.parent.is_symlink():
+        return True
     if not path.exists():
         return False
     try:
@@ -30,6 +32,8 @@ def emergency_stop_active() -> bool:
 
 def engage_emergency_stop(reason: str = "operator requested emergency stop") -> dict:
     path = stop_path()
+    if path.parent.is_symlink() or path.is_symlink():
+        raise ValueError("emergency-stop path must not use symbolic links")
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         path.parent.chmod(0o700)
@@ -59,8 +63,8 @@ def engage_emergency_stop(reason: str = "operator requested emergency stop") -> 
 
 def clear_emergency_stop() -> dict:
     path = stop_path()
-    if path.is_symlink():
-        raise ValueError("emergency-stop marker must not be a symbolic link")
+    if path.parent.is_symlink() or path.is_symlink():
+        raise ValueError("emergency-stop path must not use symbolic links")
     if path.exists():
         path.unlink()
     return {"active": False, "cleared_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
