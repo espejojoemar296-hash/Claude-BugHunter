@@ -362,6 +362,11 @@ def cmd_recon(args: argparse.Namespace) -> int:
         print(f"[error] authorization denied: {exc}", file=sys.stderr)
         return 1
 
+    from cbh.safety import emergency_stop_active
+    if emergency_stop_active():
+        print("[error] global emergency stop is active; recon is blocked", file=sys.stderr)
+        return 1
+
     # Fail closed: the root target itself must also pass the normal scope engine.
     # Do this before creating output or making any network-related calls.
     reason = scope.reject_reason(target)
