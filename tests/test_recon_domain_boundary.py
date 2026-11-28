@@ -29,7 +29,7 @@ class ReconDomainBoundaryTests(unittest.TestCase):
             program_url="https://platform.example/programs/fixture",
             policy_url="https://platform.example/programs/fixture/policy",
             policy_snapshot="Synthetic policy used only by offline unit tests.",
-            scope_file=scope_file, assets_in_scope=[target],
+            scope_file=scope_file, assets_in_scope=(["example.test", "api.example.test"] if target == "example.test" else [target]),
             expires_at=(datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
             reviewed_by="test", authorization_confirmed=True,
             vault_dir=root / ".bughunter-authorization",
