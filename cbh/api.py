@@ -49,7 +49,7 @@ def _start_discovery():
     return True
 
 
-def _approve_target(target, scope_file, name=""):
+def _approve_target(target, scope_file, authorization_file, name=""):
     """Create an approved-target config only after the local scope engine accepts it."""
     if not isinstance(target, str) or not target.strip() or len(target) > 2048:
         raise ValueError("target must be a non-empty host or URL")
@@ -88,6 +88,17 @@ def _approve_target(target, scope_file, name=""):
     if reason:
         raise ValueError("target rejected by scope: " + reason)
 
+    if not isinstance(authorization_file, str) or not authorization_file.strip() or len(authorization_file) > 512:
+        raise ValueError("authorization_file is required; scope.md alone is not authorization")
+    auth_relative = Path(authorization_file)
+    if auth_relative.is_absolute() or ".." in auth_relative.parts:
+        raise ValueError("authorization_file must be a safe repository-relative path")
+    auth_path = root / auth_relative
+    if auth_path.is_symlink() or not auth_path.is_file() or root not in auth_path.resolve().parents:
+        raise ValueError("authorization evidence was not found inside the repository")
+    from cbh.authorization import verify_authorization
+    verify_authorization(auth_path, target=target.strip(), scope_file=scope_path)
+
     approved_root = root / "targets" / "approved"
     approved_root.mkdir(parents=True, exist_ok=True)
     if approved_root.is_symlink() or root not in approved_root.resolve().parents:
@@ -102,6 +113,7 @@ def _approve_target(target, scope_file, name=""):
         "name": (str(name).strip()[:120] if isinstance(name, str) and name.strip() else target.strip()),
         "target": target.strip(),
         "scope_file": os.path.relpath(scope_path, approved_root),
+        "authorization_file": os.path.relpath(auth_path.resolve(), approved_root),
     }
     path = approved_root / filename
     with path.open("x", encoding="utf-8") as stream:
@@ -515,7 +527,8 @@ def make_handler(token: str):
                     if not isinstance(data, dict):
                         raise ValueError("JSON body must be an object")
                     result = _approve_target(
-                        data.get("target"), data.get("scope_file"), data.get("name", "")
+                        data.get("target"), data.get("scope_file"),
+                        data.get("authorization_file"), data.get("name", "")
                     )
                     self._send(201, {"created": True, **result})
                 except (ValueError, TypeError, UnicodeError, json.JSONDecodeError, OSError) as exc:
