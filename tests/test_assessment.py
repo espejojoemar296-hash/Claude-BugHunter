@@ -40,6 +40,24 @@ class AssessmentTests(unittest.TestCase):
             self.assertIn("Priority counts", Path(state["report"]).read_text(encoding="utf-8"))
             self.assertEqual(len(assessment.history(root)), 1)
 
+    def test_local_scan_includes_python_ast_taint_trace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "route.py").write_text(
+                "from flask import request\\n"
+                "def handler(cursor):\\n"
+                "    name = request.args.get('name')\\n"
+                "    query = f\\\"SELECT * FROM users WHERE name = '{name}'\\\"\\n"
+                "    cursor.execute(query)\\n",
+                encoding="utf-8",
+            )
+            result = assessment._scan(root, "ast-taint-test")
+            finding = next(x for x in result["findings"] if x["category"] == "tainted_sql_query")
+            self.assertEqual(finding["confidence"], "static_taint_candidate")
+            self.assertIn("request/input -> cursor.execute", finding["trace"])
+            self.assertEqual(finding["status"], "CANDIDATE_NOT_CONFIRMED")
+            self.assertTrue(assessment._simulate(result["findings"])["paths"])
+
     def test_triage_ranks_review_effort_without_confirming_findings(self):
         secret = assessment._triage({"category": "possible_token_assignment", "status": "REDACTED_CANDIDATE"})
         debug = assessment._triage({"category": "debug_mode", "status": "CANDIDATE_NOT_CONFIRMED"})
