@@ -42,6 +42,54 @@ class LocalApiTests(unittest.TestCase):
         payload = json.loads(caught.exception.read().decode("utf-8"))
         self.assertEqual(payload["error"], "not_found")
 
+    def test_report_export_route_redacts_and_supports_html_json_and_markdown(self):
+        import tempfile
+        from pathlib import Path
+        from urllib.parse import quote
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reports = root / "reports"
+            reports.mkdir()
+            (reports / "draft.md").write_text(
+                "# Draft\\napi_key=supersecretvalue\\ncontact user@example.com", encoding="utf-8"
+            )
+            with patch("cbh.api.Path.cwd", return_value=root):
+                for fmt, expected_type in (
+                    ("markdown", "text/markdown"),
+                    ("html", "text/html"),
+                    ("json", "application/json"),
+                ):
+                    request = Request(
+                        self.base + "/reports/export?path=" + quote("reports/draft.md") + "&format=" + fmt,
+                        headers={"Authorization": "Bearer test-secret"},
+                    )
+                    with urlopen(request, timeout=3) as response:
+                        body = response.read()
+                        self.assertEqual(response.status, 200)
+                        self.assertIn(expected_type, response.headers.get("Content-Type", ""))
+                        self.assertIn(b"[REDACTED]", body)
+                        self.assertNotIn(b"supersecretvalue", body)
+                        self.assertNotIn(b"user@example.com", body)
+                        self.assertIn("attachment;", response.headers.get("Content-Disposition", ""))
+
+    def test_report_export_route_rejects_traversal_and_unknown_formats(self):
+        from urllib.parse import quote
+
+        for query in (
+            "path=" + quote("../outside.md") + "&format=markdown",
+            "path=" + quote("findings/private.md") + "&format=markdown",
+            "path=" + quote("reports/draft.md") + "&format=exe",
+        ):
+            request = Request(
+                self.base + "/reports/export?" + query,
+                headers={"Authorization": "Bearer test-secret"},
+            )
+            with self.assertRaises(HTTPError) as caught:
+                urlopen(request, timeout=3)
+            self.assertEqual(caught.exception.code, 400)
+
     def test_opportunity_discovery_status_is_available(self):
         status, payload = self.request("/opportunities/status")
         self.assertEqual(status, 200)

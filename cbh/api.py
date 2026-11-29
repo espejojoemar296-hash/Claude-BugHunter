@@ -577,6 +577,47 @@ def _read_workspace_file(relative_path):
             "size": resolved.stat().st_size}
 
 
+def _export_workspace_report(relative_path, output_format):
+    """Export a bounded local Markdown report as a redacted review-only artifact."""
+    if not isinstance(relative_path, str) or not relative_path or len(relative_path) > 512:
+        raise ValueError("path must be a non-empty relative report path")
+    relative = Path(relative_path)
+    if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+        raise ValueError("report path must remain inside reports/ or drafts/")
+    if relative.parts[0] not in {"reports", "drafts"} or relative.suffix.lower() not in {".md", ".txt"}:
+        raise ValueError("only Markdown or text files inside reports/ and drafts/ can be exported")
+    root = Path.cwd().resolve()
+    candidate = root / relative
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("symbolic links are not allowed")
+    resolved = candidate.resolve()
+    if root not in resolved.parents or not resolved.is_file():
+        raise ValueError("report file was not found inside the workspace")
+    if resolved.stat().st_size > 256 * 1024:
+        raise ValueError("report exceeds the 256 KiB export limit")
+    try:
+        markdown = resolved.read_text(encoding="utf-8")
+    except UnicodeError as exc:
+        raise ValueError("report must be UTF-8 text") from exc
+    from cbh.reporting import export_report
+    rendered = export_report(markdown, output_format=output_format)
+    if isinstance(rendered, str):
+        rendered = rendered.encode("utf-8")
+    content_types = {
+        "markdown": "text/markdown; charset=utf-8",
+        "md": "text/markdown; charset=utf-8",
+        "html": "text/html; charset=utf-8",
+        "json": "application/json; charset=utf-8",
+        "pdf": "application/pdf",
+    }
+    fmt = str(output_format or "markdown").lower()
+    extension = "md" if fmt in {"md", "markdown"} else fmt
+    return bytes(rendered), content_types[fmt], resolved.stem[:80] + "." + extension
+
+
 def _opportunity_details(rows):
     """Attach published scope metadata from the local bounty-targets-data cache."""
     from cbh import scope_import as si
@@ -683,6 +724,22 @@ def make_handler(token: str):
             if not self._authorized():
                 return
             route = urlparse(self.path).path
+            if route == "/reports/export":
+                try:
+                    query = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+                    report_path = query.get("path", [""])[0]
+                    output_format = query.get("format", ["markdown"])[0]
+                    payload, content_type, filename = _export_workspace_report(report_path, output_format)
+                    self.send_response(200)
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("Content-Disposition", 'attachment; filename="' + filename + '"')
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(payload)
+                except (ValueError, OSError) as exc:
+                    self._send(400, {"error": str(exc)[:240]})
+                return
             if route == "/workspace/backup":
                 try:
                     payload = _workspace_backup_bytes()
