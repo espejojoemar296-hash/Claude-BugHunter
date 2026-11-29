@@ -242,8 +242,12 @@ def _workspace_snapshot():
         return result
 
     scope_path = root / "scope.md"
-    scope = {"exists": scope_path.is_file(), "path": "scope.md", "preview": ""}
-    if scope_path.is_file():
+    scope_is_symlink = scope_path.is_symlink()
+    scope_exists = scope_path.is_file() and not scope_is_symlink
+    scope = {"exists": scope_exists, "path": "scope.md", "preview": ""}
+    if scope_is_symlink:
+        scope["preview"] = "[scope file is a symbolic link]"
+    elif scope_exists:
         try:
             scope["preview"] = scope_path.read_text(encoding="utf-8")[:5000]
         except (OSError, UnicodeError):
@@ -251,9 +255,16 @@ def _workspace_snapshot():
 
     approved = []
     approved_dir = root / "targets" / "approved"
-    if approved_dir.is_dir():
-        for path in sorted(approved_dir.glob("*.json"))[:100]:
+    try:
+        approved_real = approved_dir.resolve() if approved_dir.is_dir() and not approved_dir.is_symlink() else None
+        approved_safe = approved_real is not None and root in approved_real.parents
+    except OSError:
+        approved_real, approved_safe = None, False
+    if approved_safe:
+        for path in sorted(approved_real.glob("*.json"))[:100]:
             try:
+                if path.is_symlink() or not path.is_file() or path.resolve().parent != approved_real:
+                    continue
                 item = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(item, dict):
                     scope_value = str(item.get("scope_file") or "")
