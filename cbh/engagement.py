@@ -74,6 +74,9 @@ def run_approved_engagement(config_path, *, max_hunts=10, parallel=2,
 
     scope, seeds = _engine_scope(scope_file, config)
     if not mock:
+        from cbh.safety import emergency_stop_active
+        if emergency_stop_active():
+            raise RuntimeError("global emergency stop is active; network engagement is blocked")
         authorization_value = config.get("authorization_file")
         if not isinstance(authorization_value, str) or not authorization_value.strip():
             raise ValueError("authorization_file is required; scope.md alone is not authorization")
@@ -103,10 +106,6 @@ def run_approved_engagement(config_path, *, max_hunts=10, parallel=2,
                 if not host:
                     raise ValueError("authorization evidence contains an invalid asset")
                 authorized_rules.append("re:^" + re.escape(host) + "$")
-    if not mock:
-        from cbh.safety import emergency_stop_active
-        if emergency_stop_active():
-            raise RuntimeError("global emergency stop is active; network engagement is blocked")
     if ai_hunt and not mock and shutil.which("claude") is None:
         raise RuntimeError(
             "AI hunting was requested, but Claude Code is not installed. "

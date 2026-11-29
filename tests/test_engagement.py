@@ -12,7 +12,7 @@ class ApprovedEngagementTests(unittest.TestCase):
     def setUp(self):
         self.policy_patcher = patch(
             "cbh.authorization._fetch_policy_page",
-            return_value=(b"synthetic current policy page", "https://platform.example/programs/local-test/policy"),
+            return_value=(b"synthetic current policy page", "https://hackerone.com/programs/local-test/policy"),
         )
         self.policy_patcher.start()
         self.addCleanup(self.policy_patcher.stop)
@@ -26,8 +26,8 @@ class ApprovedEngagementTests(unittest.TestCase):
         from cbh.authorization import create_evidence_record
         evidence = create_evidence_record(
             program_id="local-test",
-            program_url="https://platform.example/programs/local-test",
-            policy_url="https://platform.example/programs/local-test/policy",
+            program_url="https://hackerone.com/programs/local-test",
+            policy_url="https://hackerone.com/programs/local-test/policy",
             policy_snapshot="Synthetic local fixture policy allowing localhost.",
             scope_file=scope, assets_in_scope=["localhost"],
             expires_at=(datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),

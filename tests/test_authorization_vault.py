@@ -18,7 +18,7 @@ class AuthorizationVaultTests(unittest.TestCase):
         self.scope.write_text("# Scope\n\n## In Scope\n- example.com\n", encoding="utf-8")
         self.vault = self.root / ".bughunter-authorization"
         self.expiry = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
-        self.policy_url = "https://platform.example/programs/test-program/policy"
+        self.policy_url = "https://hackerone.com/programs/test-program/policy"
         self.policy_patcher = patch(
             "cbh.authorization._fetch_policy_page",
             return_value=(b"synthetic current policy page", self.policy_url),
@@ -32,8 +32,8 @@ class AuthorizationVaultTests(unittest.TestCase):
     def record(self, **overrides):
         args = dict(
             program_id="test-program",
-            program_url="https://platform.example/programs/test-program",
-            policy_url="https://platform.example/programs/test-program/policy",
+            program_url="https://hackerone.com/programs/test-program",
+            policy_url="https://hackerone.com/programs/test-program/policy",
             policy_snapshot="Current policy: testing api.example.com is permitted.\n",
             scope_file=self.scope,
             assets_in_scope=["api.example.com"],

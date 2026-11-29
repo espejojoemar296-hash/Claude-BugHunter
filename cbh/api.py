@@ -257,7 +257,7 @@ def _workspace_snapshot():
                                 authorization_path, target=str(item.get("target") or ""),
                                 scope_file=scope_path, audit=False, check_live_policy=False,
                             )
-                            authorization_status = "verified"
+                            authorization_status = "evidence_valid"
                         except Exception as exc:
                             authorization_status = "blocked: " + str(exc)[:160]
                     approved.append({

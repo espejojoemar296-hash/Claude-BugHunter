@@ -14,7 +14,7 @@ class ReconDomainBoundaryTests(unittest.TestCase):
     def setUp(self):
         self.policy_patcher = patch(
             "cbh.authorization._fetch_policy_page",
-            return_value=(b"synthetic current policy page", "https://platform.example/programs/fixture/policy"),
+            return_value=(b"synthetic current policy page", "https://hackerone.com/programs/fixture/policy"),
         )
         self.policy_patcher.start()
         self.addCleanup(self.policy_patcher.stop)
@@ -34,8 +34,8 @@ class ReconDomainBoundaryTests(unittest.TestCase):
         root = Path(scope_file).parent
         result = create_evidence_record(
             program_id="synthetic-recon-fixture",
-            program_url="https://platform.example/programs/fixture",
-            policy_url="https://platform.example/programs/fixture/policy",
+            program_url="https://hackerone.com/programs/fixture",
+            policy_url="https://hackerone.com/programs/fixture/policy",
             policy_snapshot="Synthetic policy used only by offline unit tests.",
             scope_file=scope_file, assets_in_scope=(["example.test", "api.example.test"] if target == "example.test" else [target]),
             expires_at=(datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),

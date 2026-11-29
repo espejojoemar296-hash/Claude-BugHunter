@@ -225,8 +225,8 @@ class LocalApiTests(unittest.TestCase):
             )
             body = json.dumps({
                 "program_id": "demo",
-                "program_url": "https://platform.example/programs/demo",
-                "policy_url": "https://platform.example/programs/demo/policy",
+                "program_url": "https://hackerone.com/programs/demo",
+                "policy_url": "https://hackerone.com/programs/demo/policy",
                 "policy_snapshot": "Synthetic API test policy.",
                 "scope_file": "scope.md",
                 "assets_in_scope": ["app.example.test"],
@@ -241,7 +241,7 @@ class LocalApiTests(unittest.TestCase):
             )
             with patch("cbh.api.Path.cwd", return_value=root), \
                  patch("cbh.authorization._fetch_policy_page",
-                       return_value=(b"synthetic current policy page", "https://platform.example/programs/demo/policy")):
+                       return_value=(b"synthetic current policy page", "https://hackerone.com/programs/demo/policy")):
                 with urlopen(req, timeout=3) as response:
                     self.assertEqual(response.status, 201)
                     payload = json.loads(response.read().decode("utf-8"))
@@ -267,11 +267,11 @@ class LocalApiTests(unittest.TestCase):
             )
             with patch("cbh.api.Path.cwd", return_value=root), \
                  patch("cbh.authorization._fetch_policy_page",
-                       return_value=(b"synthetic current policy page", "https://platform.example/programs/demo/policy")):
+                       return_value=(b"synthetic current policy page", "https://hackerone.com/programs/demo/policy")):
                 from cbh.authorization import create_evidence_record
                 evidence = create_evidence_record(
-                    program_id="demo", program_url="https://platform.example/programs/demo",
-                    policy_url="https://platform.example/programs/demo/policy",
+                    program_id="demo", program_url="https://hackerone.com/programs/demo",
+                    policy_url="https://hackerone.com/programs/demo/policy",
                     policy_snapshot="Synthetic test policy allowing app.example.test",
                     scope_file=scopes / "demo.md", assets_in_scope=["app.example.test"],
                     assets_out_of_scope=["admin.example.test"],

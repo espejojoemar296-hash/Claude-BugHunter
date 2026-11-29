@@ -1044,9 +1044,9 @@ private fun BugHunterScreen() {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(item.target, style = MaterialTheme.typography.titleSmall)
                             Text(item.scopeFile + " · " + item.file, style = MaterialTheme.typography.bodySmall)
-                            Text("Authorization: " + item.authorizationStatus,
+                            Text("Authorization evidence: " + item.authorizationStatus,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (item.authorizationStatus == "verified") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                                color = if (item.authorizationStatus == "evidence_valid" || item.authorizationStatus == "verified") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                             if (item.scopePreview.isNotBlank()) {
                                 Text(item.scopePreview, style = MaterialTheme.typography.bodySmall)
                             } else {

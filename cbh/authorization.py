@@ -21,6 +21,7 @@ VAULT_DIRNAME = ".bughunter-authorization"
 MAX_POLICY_BYTES = 2 * 1024 * 1024
 MAX_EVIDENCE_BYTES = 256 * 1024
 MAX_FRESHNESS_DAYS = 7
+ALLOWED_POLICY_DOMAINS = ("hackerone.com", "bugcrowd.com", "intigriti.com", "yeswehack.com")
 
 
 class AuthorizationError(ValueError):
@@ -40,19 +41,31 @@ def _utc(value: str, field: str) -> datetime:
 
 
 
+def _validate_policy_url(value: str):
+    try:
+        parsed = urlsplit(value if isinstance(value, str) else "")
+        host = (parsed.hostname or "").lower().rstrip(".")
+        port = parsed.port
+    except ValueError as exc:
+        raise AuthorizationError("policy URL is malformed") from exc
+    if parsed.scheme.lower() != "https" or not host or parsed.username or parsed.password:
+        raise AuthorizationError("policy URL must be a valid HTTPS URL")
+    if port not in (None, 443):
+        raise AuthorizationError("policy URL must use the standard HTTPS port")
+    if not any(host == domain or host.endswith("." + domain) for domain in ALLOWED_POLICY_DOMAINS):
+        raise AuthorizationError("policy URL must belong to a supported bounty platform")
+    return parsed
+
+
 class _HTTPSRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        parsed = urlsplit(newurl)
-        if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password:
-            raise AuthorizationError("policy URL redirect must remain HTTPS")
+        _validate_policy_url(newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _fetch_policy_page(policy_url: str) -> tuple[bytes, str]:
     """Fetch the current official policy page over verified HTTPS for change detection."""
-    parsed = urlsplit(policy_url if isinstance(policy_url, str) else "")
-    if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password:
-        raise AuthorizationError("current policy URL must be HTTPS")
+    _validate_policy_url(policy_url)
     from cbh.safety import emergency_stop_active
     if emergency_stop_active():
         raise AuthorizationError("global emergency stop blocks policy network revalidation")
@@ -69,11 +82,9 @@ def _fetch_policy_page(policy_url: str) -> tuple[bytes, str]:
     try:
         with opener.open(request, timeout=12) as response:
             final_url = response.geturl()
-            final = urlsplit(final_url)
+            _validate_policy_url(final_url)
             if response.status != 200:
                 raise AuthorizationError("current policy page did not return HTTP 200")
-            if final.scheme.lower() != "https" or not final.hostname or final.username or final.password:
-                raise AuthorizationError("current policy page resolved to an unsafe URL")
             content_type = response.headers.get_content_type().lower()
             if content_type not in ("text/html", "application/xhtml+xml", "text/plain", "application/json"):
                 raise AuthorizationError("current policy page returned an unsupported content type")
@@ -370,9 +381,9 @@ def _verify_authorization(
 
     page_hash = str(record.get("policy_page_sha256") or "")
     page_url = str(record.get("policy_page_url") or "")
-    parsed_page = urlsplit(page_url)
-    if not re.fullmatch(r"[a-f0-9]{64}", page_hash) or parsed_page.scheme.lower() != "https" or not parsed_page.hostname:
+    if not re.fullmatch(r"[a-f0-9]{64}", page_hash):
         raise AuthorizationError("live policy page verification metadata is missing or invalid")
+    _validate_policy_url(page_url)
     if check_live_policy:
         live_page, live_url = _fetch_policy_page(page_url)
         if live_url != page_url or not hmac.compare_digest(_sha256(live_page), page_hash):
