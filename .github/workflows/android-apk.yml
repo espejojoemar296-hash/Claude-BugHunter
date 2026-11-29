@@ -4,7 +4,11 @@ on:
   push:
     branches: [main, "bughunterai/**"]
     paths:
-      - "android-app/**"
+      - "android-app/app/**"
+      - "android-app/build.gradle.kts"
+      - "android-app/settings.gradle.kts"
+      - "android-app/gradle.properties"
+      - "android-app/gradle/**"
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
 
