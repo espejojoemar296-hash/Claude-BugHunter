@@ -24,13 +24,13 @@ In the app, use **Discover / refresh bounty programs** to refresh public opportu
    
        python -m cbh.cli scope import h1:PROGRAM_HANDLE -o scopes/PROGRAM_HANDLE.md
 
-2. Create a JSON file directly inside targets/approved/ (see targets/approved/README.md). Set target, scope_file, and optionally seeds. Do not add assets unless the program explicitly authorizes them.
-3. In the Android app, tap Connect / Refresh, review the displayed scope and target, then tap **Start read-only hunt** for that approved target.
-4. Refresh to view the engagement status. The report and run artifacts are stored under ~/.bughunter-engagements/ on the Termux device.
+2. In the Android app's authorization/target section, enter the program ID and URLs, paste the current published policy snapshot, provide the repository-relative scope file, list exact authorized assets and excluded assets, set an expiry, identify the reviewer, and explicitly confirm authorization. The app creates an authorization-evidence record and an approved-target configuration. Do not include assets unless the current program policy explicitly authorizes them.
+3. Review the policy and scope carefully. Before live scope reconnaissance, the engine re-fetches the policy over HTTPS, checks the evidence expiry and integrity, and fails closed if the policy cannot be verified or has changed.
+4. Tap **Start scope recon** for the approved target. Refresh to view status. Reports and run artifacts are stored under ~/.bughunter-engagements/ on the Termux device.
 
 The Android app's default engagement runs deterministic, scope-checked recon, surface ranking, attack-surface mapping, and a report without Claude authentication or an AI subscription. It makes read-only requests to approved targets. Discovered endpoints and possible exposures are leads, not confirmed vulnerabilities; this mode does not perform AI-driven exploit validation or claim findings are confirmed. It does not automatically submit reports or claim bounty rewards.
 
-Optional Claude-powered hunting and adversarial validation are available from the CLI with `--ai-hunt` and require Claude Code to be installed and authenticated. The offline test command does not need Claude Code and never contacts a target:
+Claude-powered live hunting and behavioral validation are currently disabled. They remain blocked until a separately hardened sandbox with controlled networking, resource limits, synthetic data, logging, and a kill switch is implemented and tested. Do not pass `--ai-hunt` for a live target; the engine will fail closed before sending target requests. The offline test command does not need Claude Code and never contacts a target:
 
     python -m cbh.cli engage targets/approved/example.json --mock
 
