@@ -234,7 +234,7 @@ private fun apiUpload(path: String, token: String, bytes: ByteArray): String {
         connection.outputStream.use { it.write(bytes) }
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val body = stream.bufferedReader().use { it.readText() }
+        val body = stream.use { readBounded(it, MAX_API_RESPONSE_BYTES).toString(Charsets.UTF_8) }
         if (code !in 200..299) throw IllegalStateException("Restore API returned HTTP " + code + ": " + body)
         body
     } finally {
