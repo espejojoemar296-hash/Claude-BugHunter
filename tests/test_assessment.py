@@ -40,6 +40,24 @@ class AssessmentTests(unittest.TestCase):
             self.assertIn("Priority counts", Path(state["report"]).read_text(encoding="utf-8"))
             self.assertEqual(len(assessment.history(root)), 1)
 
+    def test_stale_running_assessment_is_marked_interrupted_after_process_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            aid = "stale-job"
+            job_dir = root / ".bughunter-assessments" / aid
+            job_dir.mkdir(parents=True)
+            (job_dir / "state.json").write_text(json.dumps({
+                "id": aid, "status": "running", "phase": "local_scan",
+                "root": str(root), "created_at": 1,
+            }), encoding="utf-8")
+            with patch.object(assessment, "_JOB", {"status": "idle", "phase": "idle"}), patch.object(assessment, "_THREAD", None):
+                state = assessment.status(root)
+            self.assertEqual(state["status"], "interrupted")
+            self.assertEqual(state["phase"], "interrupted")
+            self.assertIn("Start a new local assessment", state["stop_reason"])
+            persisted = json.loads((job_dir / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(persisted["status"], "interrupted")
+
     def test_local_scan_includes_python_ast_taint_trace(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

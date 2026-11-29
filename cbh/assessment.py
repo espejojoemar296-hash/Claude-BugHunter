@@ -232,12 +232,51 @@ def _worker(root, state):
     finally:
         with _LOCK: _JOB = dict(state)
 
+def _latest_state(root):
+    base = root / ".bughunter-assessments"
+    if not base.is_dir() or base.is_symlink():
+        return None
+    paths = sorted(base.glob("*/state.json"), key=lambda item: item.stat().st_mtime, reverse=True)
+    for path in paths[:100]:
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("id") == path.parent.name:
+                return data
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def _mark_interrupted(root, state):
+    if state.get("status") not in ("queued", "running"):
+        return state
+    recovered = dict(state)
+    recovered.update(
+        status="interrupted",
+        phase="interrupted",
+        interrupted_at=int(time.time()),
+        stop_reason="The Termux/API process ended before completion. Start a new local assessment to rerun safely from the beginning.",
+    )
+    _persist(root, recovered)
+    return recovered
+
+
 def start(root_path=None, program=None):
     global _JOB, _THREAD
     root = Path(root_path or Path.cwd()).expanduser().resolve()
     if not root.is_dir(): raise ValueError("assessment root must be an existing local directory")
     with _LOCK:
-        if _JOB.get("status") in ("running", "queued"): return False, dict(_JOB)
+        thread_alive = _THREAD is not None and _THREAD.is_alive()
+        if _JOB.get("status") in ("running", "queued") and thread_alive:
+            return False, dict(_JOB)
+        if _JOB.get("status") in ("running", "queued") and not thread_alive:
+            _JOB = _mark_interrupted(root, _JOB)
+        elif _JOB.get("status") == "idle":
+            previous = _latest_state(root)
+            if previous and previous.get("status") in ("running", "queued"):
+                _mark_interrupted(root, previous)
         _STOP.clear()
         state = {"id": uuid.uuid4().hex, "status": "queued", "phase": "queued", "created_at": int(time.time()), "root": str(root), "mode": "local_only", "program_label": str(program or "")[:120], "policy_gate": "NOT_VERIFIED", "network_testing": "BLOCKED", "report_submission": "MANUAL_ONLY", "stop_reason": ""}
         _JOB = dict(state)
@@ -246,8 +285,20 @@ def start(root_path=None, program=None):
         _THREAD.start()
         return True, dict(state)
 
-def status():
-    with _LOCK: return dict(_JOB)
+
+def status(root_path=None):
+    global _JOB
+    with _LOCK:
+        thread_alive = _THREAD is not None and _THREAD.is_alive()
+        if _JOB.get("status") in ("running", "queued") and thread_alive:
+            return dict(_JOB)
+        root = Path(root_path or _JOB.get("root") or Path.cwd()).expanduser().resolve()
+        latest = _latest_state(root)
+        if latest:
+            if latest.get("status") in ("running", "queued"):
+                latest = _mark_interrupted(root, latest)
+            _JOB = dict(latest)
+        return dict(_JOB)
 
 def stop():
     global _JOB
