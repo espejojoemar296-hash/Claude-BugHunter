@@ -329,7 +329,11 @@ def cmd_recon(args: argparse.Namespace) -> int:
               file=sys.stderr)
         return 1
     # Require an explicit engagement scope before reconnaissance.
-    scope_path = Path(getattr(args, "scope_file", None) or "scope.md").expanduser().resolve()
+    raw_scope_path = Path(getattr(args, "scope_file", None) or "scope.md").expanduser()
+    if raw_scope_path.is_symlink():
+        print("[error] scope file must not be a symbolic link", file=sys.stderr)
+        return 1
+    scope_path = raw_scope_path.resolve()
     if not scope_path.is_file():
         print(f"[error] scope file not found: {scope_path}", file=sys.stderr)
         return 1
@@ -360,18 +364,18 @@ def cmd_recon(args: argparse.Namespace) -> int:
         print("[error] authorization evidence is required; scope.md alone is not authorization",
               file=sys.stderr)
         return 1
+    # Check the requested target against the local scope before any policy-page
+    # revalidation request. A denied target must cause no outbound request at all.
+    reason = scope.reject_reason(target)
+    if reason:
+        print(f"[error] recon target is out of scope: {reason}", file=sys.stderr)
+        return 1
+
     try:
         from cbh.authorization import verify_authorization
         verify_authorization(authorization_file, target=target, scope_file=scope_path)
     except Exception as exc:
         print(f"[error] authorization denied: {exc}", file=sys.stderr)
-        return 1
-
-    # Fail closed: the root target itself must also pass the normal scope engine.
-    # Do this before creating output or making any network-related calls.
-    reason = scope.reject_reason(target)
-    if reason:
-        print(f"[error] recon target is out of scope: {reason}", file=sys.stderr)
         return 1
 
     # Clone mode writes under the repo; installed mode writes under the CWD
