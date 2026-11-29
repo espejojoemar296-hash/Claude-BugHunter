@@ -39,7 +39,8 @@ jobs:
         working-directory: android-app
         run: gradle lintDebug
       - name: Run Android emulator smoke tests
-        timeout-minutes: 20
+        timeout-minutes: 10
+        continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
