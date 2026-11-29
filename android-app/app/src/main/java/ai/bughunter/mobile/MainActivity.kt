@@ -237,6 +237,8 @@ private fun workspaceFiles(json: JSONObject, key: String): List<WorkspaceFile> {
 @Composable
 private fun BugHunterScreen() {
     val context = LocalContext.current.applicationContext
+    val latestConnected by rememberUpdatedState(connected)
+    val latestBusy by rememberUpdatedState(busy)
     var token by remember { mutableStateOf("") }
     var connected by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Connect to the Termux engine on this device.") }
@@ -570,13 +572,13 @@ private fun BugHunterScreen() {
         }
     }
 
-    // Retry the saved local connection while the app is open. This recovers
-    // automatically when the Termux API is restarted or temporarily unavailable.
+    // Retry the saved local connection while the app is open. Read the latest
+    // connection/busy state on every tick to avoid stale Compose state captures.
     LaunchedEffect(token, connected) {
         if (token.isNotBlank() && !connected) {
             while (true) {
                 delay(15000)
-                if (!connected && !busy) refresh()
+                if (!latestConnected && !latestBusy) refresh()
             }
         }
     }
@@ -1233,7 +1235,7 @@ private fun BugHunterScreen() {
                                 Text(if (connected) "Connected to 127.0.0.1:8765" else "Disconnected")
                                 Text("The API token is encrypted with Android Keystore AES-GCM. It is never included in workspace exports or previews.",
                                     style = MaterialTheme.typography.bodySmall)
-                                Text("Reconnect by starting the local API in Termux, then use Refresh on the Dashboard.",
+                                Text("Automatic startup: install and open Termux:Boot once, then run scripts/install-termux-boot.sh from the BugHunterAI repository in Termux. After reboot, the API supervisor starts the local service; this app retries the saved encrypted token while open. If Termux:Boot has not been configured, start the API manually.",
                                     style = MaterialTheme.typography.bodySmall)
                             }
                         }

@@ -2,6 +2,12 @@
 
 Native Kotlin + Jetpack Compose companion for the Python engine in Termux.
 
+## Automatic Termux startup and reconnection
+
+For startup after an Android reboot, install the Termux:Boot companion from the same trusted source as Termux, open Termux:Boot once, then run `bash scripts/install-termux-boot.sh` from the repository root in Termux. The installer registers a supervisor that restarts the loopback-only API if it exits. Open BugHunterAI after reboot; it uses the saved Android Keystore-encrypted token and retries the connection while the app is open.
+
+This setup still requires a one-time action on the phone and a real reboot test. Android may restrict boot receivers after a force-stop or battery-management action. Until Termux:Boot is configured, the API must be started manually. This is not a claim that the device has already been configured or tested.
+
 ## Build an APK
 
 Open this folder in Android Studio and build the app with the assembleDebug Gradle task, or use the GitHub Actions workflow named Android APK. The debug APK is written to app/build/outputs/apk/debug/app-debug.apk.
