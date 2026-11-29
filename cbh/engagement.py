@@ -58,7 +58,10 @@ def run_approved_engagement(config_path, *, max_hunts=10, parallel=2,
     model-driven hunt and validation (requires authenticated Claude Code).
     mock=True runs the offline fixture pipeline and never contacts the target.
     """
-    config_path = Path(config_path).expanduser().resolve()
+    raw_config_path = Path(config_path).expanduser()
+    if raw_config_path.is_symlink():
+        raise ValueError("approved target config must not be a symbolic link")
+    config_path = raw_config_path.resolve()
     if not config_path.is_file():
         raise ValueError(f"approved target config not found: {config_path}")
     if ai_hunt and not mock:
@@ -74,9 +77,13 @@ def run_approved_engagement(config_path, *, max_hunts=10, parallel=2,
     scope_value = config.get("scope_file")
     if not isinstance(scope_value, str) or not scope_value.strip():
         raise ValueError("approved target config must contain scope_file")
-    scope_file = (config_path.parent / scope_value).resolve()
-    if not scope_file.is_file():
-        raise ValueError(f"scope file not found: {scope_file}")
+    raw_scope_file = config_path.parent / scope_value
+    if raw_scope_file.is_symlink():
+        raise ValueError("scope file must not be a symbolic link")
+    scope_file = raw_scope_file.resolve()
+    repository_root = config_path.parents[2]
+    if repository_root not in scope_file.parents or not scope_file.is_file():
+        raise ValueError("scope file must remain inside the repository")
 
     scope, seeds = _engine_scope(scope_file, config)
     if not mock:
@@ -86,9 +93,11 @@ def run_approved_engagement(config_path, *, max_hunts=10, parallel=2,
         authorization_value = config.get("authorization_file")
         if not isinstance(authorization_value, str) or not authorization_value.strip():
             raise ValueError("authorization_file is required; scope.md alone is not authorization")
-        authorization_path = (config_path.parent / authorization_value).resolve()
-        repository_root = config_path.parents[2]
-        if repository_root not in authorization_path.parents or authorization_path.is_symlink():
+        raw_authorization_path = config_path.parent / authorization_value
+        if raw_authorization_path.is_symlink():
+            raise ValueError("authorization evidence must not be a symbolic link")
+        authorization_path = raw_authorization_path.resolve()
+        if repository_root not in authorization_path.parents or not authorization_path.is_file():
             raise ValueError("authorization evidence must remain inside the repository")
         from cbh.authorization import verify_authorization
         for index, seed in enumerate(seeds):
