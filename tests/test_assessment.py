@@ -72,6 +72,16 @@ class AssessmentTests(unittest.TestCase):
             self.assertTrue(result["time_limit_reached"])
             self.assertEqual(result["files_scanned"], 0)
 
+    def test_docx_decompression_is_bounded(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "compressed-bomb.docx"
+            with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("word/document.xml", b"x" * 10_000_001)
+            self.assertLess(path.stat().st_size, assessment._MAX_FILE_BYTES)
+            with self.assertRaisesRegex(ValueError, "extraction limit"):
+                assessment._read_document(path)
+
     def test_local_scan_includes_python_ast_taint_trace(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
