@@ -493,10 +493,13 @@ def _restore_workspace_backup(payload):
         # caused by an already-present symbolic link in a later archive member.
         for name in staged:
             current = root
-            for part in Path(name).parts:
+            parts = Path(name).parts
+            for index, part in enumerate(parts):
                 current = current / part
                 if current.is_symlink():
                     raise ValueError("workspace contains a symbolic link at a restore path")
+                if index < len(parts) - 1 and current.exists() and not current.is_dir():
+                    raise ValueError("workspace restore parent is not a directory")
         restored, skipped = [], []
         for name, data in staged.items():
             relative = Path(name)

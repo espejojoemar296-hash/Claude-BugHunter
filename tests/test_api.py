@@ -238,6 +238,34 @@ class LocalApiTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _restore_workspace_backup(payload.getvalue())
 
+    def test_workspace_restore_preflights_all_parent_conflicts_before_writing(self):
+        import hashlib
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from cbh.api import _restore_workspace_backup
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "findings").write_text("blocking file", encoding="utf-8")
+            entries = [("reports/new.md", b"first"), ("findings/child.md", b"blocked")]
+            manifest = {"schema_version": 1, "created_at": 1, "files": [
+                {"path": name, "sha256": hashlib.sha256(data).hexdigest(),
+                 "size": len(data), "redactions": 0}
+                for name, data in entries
+            ]}
+            payload = io.BytesIO()
+            with zipfile.ZipFile(payload, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                for name, data in entries:
+                    archive.writestr(name, data)
+                archive.writestr("BUGHUNTER_BACKUP_MANIFEST.json",
+                                 json.dumps(manifest).encode("utf-8"))
+            with patch("cbh.api.Path.cwd", return_value=root):
+                with self.assertRaisesRegex(ValueError, "parent is not a directory"):
+                    _restore_workspace_backup(payload.getvalue())
+            self.assertFalse((root / "reports" / "new.md").exists())
+
     def test_workspace_file_preview_is_bounded_redacted_and_rejects_traversal(self):
         import tempfile
         from pathlib import Path
