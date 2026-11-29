@@ -469,24 +469,33 @@ def _restore_workspace_backup(payload):
             members = archive.infolist()
             if len(members) > 2001:
                 raise ValueError("backup contains too many entries")
+            manifest_members = [m for m in members if m.filename == "BUGHUNTER_BACKUP_MANIFEST.json"]
+            if len(manifest_members) != 1:
+                raise ValueError("backup must contain exactly one manifest")
             for member in members:
                 name = member.filename
+                mode = (member.external_attr >> 16) & 0xFFFF
+                if stat.S_ISLNK(mode):
+                    raise ValueError("symbolic links are not allowed in backups")
                 if name == "BUGHUNTER_BACKUP_MANIFEST.json":
                     continue
                 relative = Path(name)
                 if (relative.is_absolute() or not relative.parts or ".." in relative.parts
                         or relative.parts[0] not in allowed or member.is_dir()):
                     raise ValueError("backup contains a disallowed path")
-                mode = (member.external_attr >> 16) & 0xFFFF
-                if stat.S_ISLNK(mode):
-                    raise ValueError("symbolic links are not allowed in backups")
                 if name in staged or member.file_size > 1_500_000:
                     raise ValueError("backup contains a duplicate or oversized file")
                 total += member.file_size
                 if total > 20_000_000:
                     raise ValueError("backup expands beyond the 20 MB limit")
                 staged[name] = archive.read(member)
-            manifest_raw = archive.read("BUGHUNTER_BACKUP_MANIFEST.json")
+            manifest_member = manifest_members[0]
+            if manifest_member.file_size > 2_000_000:
+                raise ValueError("backup manifest exceeds the 2 MB limit")
+            with archive.open(manifest_member, "r") as stream:
+                manifest_raw = stream.read(2_000_001)
+            if len(manifest_raw) > 2_000_000 or len(manifest_raw) != manifest_member.file_size:
+                raise ValueError("backup manifest exceeds its declared size limit")
         manifest = json.loads(manifest_raw.decode("utf-8"))
         declared = manifest.get("files") if isinstance(manifest, dict) else None
         if not isinstance(declared, list) or len(declared) != len(staged):
