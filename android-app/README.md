@@ -6,13 +6,19 @@ Native Kotlin + Jetpack Compose companion for the Python engine in Termux.
 
 Open this folder in Android Studio and build the app with the assembleDebug Gradle task, or use the GitHub Actions workflow named Android APK. The debug APK is written to app/build/outputs/apk/debug/app-debug.apk.
 
-## Connect to Termux
+## First connection and automatic reconnect
 
-From the repository root in Termux, start:
+For the first pairing, open Termux at the repository root and start:
 
     python -m cbh.api
 
-At first startup it creates a random API token under ~/.config/claude-bughunter/api-token and prints it once. Keep the Termux session running. Open BugHunter AI, paste the token, and tap Connect / Refresh.
+The API creates a random token at ~/.config/claude-bughunter/api-token and prints it on that first interactive startup. Paste it into BugHunter AI and tap Connect / Refresh once. The app stores the token using Android Keystore-backed encryption and loads it automatically on later launches. While the app is open, it retries a disconnected API every 15 seconds.
+
+For automatic API startup after a phone reboot, install the free Termux:Boot companion, open it once, then run this one-time setup from the repository root:
+
+    bash scripts/install-termux-boot.sh
+
+After reboot, Termux:Boot starts a local supervisor that launches/restarts the API. Open BugHunter AI and it reconnects using the saved token. See [the Termux agent guide](../docs/termux-local-agent.md#automatic-startup-and-reconnection-one-time-setup) for Android battery-management and force-stop limitations.
 
 The service binds only to 127.0.0.1:8765 and requires a bearer token. It exposes bounty opportunities, asynchronous public-program discovery, the income/expense ledger, workspace file names, scope preview, approved-target summaries, Telegram status, and engagement status.
 
