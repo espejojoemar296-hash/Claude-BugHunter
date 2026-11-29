@@ -69,7 +69,6 @@ class AssessmentTests(unittest.TestCase):
             with patch.object(assessment, "_MAX_SCAN_SECONDS", 1):
                 with patch.object(assessment.time, "monotonic", side_effect=[0.0, 2.0]):
                     result = assessment._scan(root, "time-limited")
-                result = assessment._scan(root, "time-limited")
             self.assertTrue(result["time_limit_reached"])
             self.assertEqual(result["files_scanned"], 0)
 
