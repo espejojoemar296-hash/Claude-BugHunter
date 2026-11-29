@@ -696,6 +696,9 @@ def load_platform(platform, refresh=False, cache_dir=None, opener=None, log=None
 
 
 def _download(url, opener):
+    from cbh.safety import emergency_stop_active
+    if emergency_stop_active():
+        raise RuntimeError("global emergency stop is active; public metadata network refresh is blocked")
     req = urllib.request.Request(url, headers={"User-Agent": "claude-bughunter-cbh"})
     with opener(req, timeout=FETCH_TIMEOUT) as resp:
         body = resp.read(MAX_DOWNLOAD + 1)
