@@ -18,7 +18,7 @@ class SafeVerificationTests(unittest.TestCase):
             "from flask import request\n"
             "def route(cursor):\n"
             "    value = request.args.get('name')\n"
-            "    query = f\\\"SELECT * FROM users WHERE name = '{value}'\\\"\n"
+            "    query = 'SELECT * FROM users WHERE name = ' + value\n"
             "    cursor.execute(query)\n"
         )
         with tempfile.TemporaryDirectory() as tmp:
