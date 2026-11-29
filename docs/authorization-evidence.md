@@ -58,3 +58,8 @@ The marker defaults to `~/.config/claude-bughunter/emergency-stop.json`. Set `CB
 ## Safety boundary
 
 This evidence workflow is a technical control, not legal advice or a guarantee of immunity. Authorization depends on the current program terms and the exact asset and test type. Destructive tests, denial of service, credential harvesting, data exfiltration, persistence, and automatic report submission remain prohibited by the project safety policy.
+
+
+## Behavioral verification boundary
+
+The live AI hunt/validation mode is disabled until a separately hardened sandbox is implemented and verified. It must provide explicit asset scope, synthetic data, controlled egress, resource limits, logging, and a reliable kill switch. The current automatic verification path is local static analysis and synthetic reasoning only; it does not execute target code or replay target requests. Offline mock runs remain available.

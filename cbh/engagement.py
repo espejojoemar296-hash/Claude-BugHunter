@@ -61,6 +61,12 @@ def run_approved_engagement(config_path, *, max_hunts=10, parallel=2,
     config_path = Path(config_path).expanduser().resolve()
     if not config_path.is_file():
         raise ValueError(f"approved target config not found: {config_path}")
+    if ai_hunt and not mock:
+        raise RuntimeError(
+            "live AI hunting and behavioral validation are disabled until a separately "
+            "hardened sandbox with controlled networking and resource limits is available; "
+            "no target requests were sent"
+        )
     config = json.loads(config_path.read_text(encoding="utf-8"))
     if not isinstance(config, dict):
         raise ValueError("approved target config must be a JSON object")

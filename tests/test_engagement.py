@@ -80,6 +80,12 @@ class ApprovedEngagementTests(unittest.TestCase):
             self.assertEqual(result["mode"], "deterministic-no-ai")
             self.assertEqual(runner.phases, ["recon", "rank", "map", "report"])
 
+    def test_live_ai_hunting_is_blocked_without_hardened_sandbox(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = self._fixture(Path(tmp))
+            with self.assertRaisesRegex(RuntimeError, "hardened sandbox"):
+                run_approved_engagement(config, ai_hunt=True)
+
     def test_mock_full_pipeline_writes_report_without_network(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = self._fixture(Path(tmp))
