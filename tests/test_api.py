@@ -290,6 +290,30 @@ class LocalApiTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "safe relative"):
                     _approve_target("evil.example.test", "../scope.md", auth_file)
 
+    def test_api_token_file_is_private_and_symlinks_are_rejected(self):
+        import os
+        import stat
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from cbh.api import load_or_create_token
+
+        with tempfile.TemporaryDirectory() as tmp:
+            token_file = Path(tmp) / "private" / "api-token"
+            with patch.dict(os.environ, {"CBH_API_TOKEN_FILE": str(token_file), "CBH_API_TOKEN": ""}):
+                token = load_or_create_token()
+            self.assertGreaterEqual(len(token), 40)
+            self.assertEqual(token_file.read_text(encoding="utf-8").strip(), token)
+            self.assertEqual(stat.S_IMODE(token_file.stat().st_mode), 0o600)
+
+            outside = Path(tmp) / "outside-token"
+            outside.write_text("do-not-read", encoding="utf-8")
+            link = Path(tmp) / "private" / "linked-token"
+            link.symlink_to(outside)
+            with patch.dict(os.environ, {"CBH_API_TOKEN_FILE": str(link), "CBH_API_TOKEN": ""}):
+                with self.assertRaises(OSError):
+                    load_or_create_token()
+
     def test_api_refuses_non_loopback_binding(self):
         from cbh.api import serve
         with self.assertRaises(ValueError):

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -168,24 +169,50 @@ def token_path() -> Path:
 def load_or_create_token() -> str:
     override = os.environ.get("CBH_API_TOKEN")
     if override:
-        return override.strip()
+        token = override.strip()
+        if not token:
+            raise ValueError("CBH_API_TOKEN must not be empty")
+        return token
     path = token_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.parent.is_symlink():
+        raise OSError("API token directory must not be a symbolic link")
     try:
         path.parent.chmod(0o700)
     except OSError:
         pass
-    if path.is_file():
-        token = path.read_text(encoding="utf-8").strip()
-        if token:
+
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    for _ in range(3):
+        try:
+            fd = os.open(path, os.O_RDONLY | nofollow)
+        except FileNotFoundError:
+            token = secrets.token_urlsafe(32)
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o600)
+            except FileExistsError:
+                continue
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(token + "\\n")
+                stream.flush()
+                os.fsync(stream.fileno())
             return token
-    token = secrets.token_urlsafe(32)
-    path.write_text(token + "\n", encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
-    return token
+
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise OSError("API token path must be a regular file")
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "r", encoding="utf-8") as stream:
+                fd = -1
+                token = stream.read().strip()
+            if not token:
+                raise OSError("API token file is empty; remove it and restart the API")
+            return token
+        finally:
+            if fd >= 0:
+                os.close(fd)
+    raise OSError("could not safely create or read the API token file")
 
 
 def _workspace_snapshot():
