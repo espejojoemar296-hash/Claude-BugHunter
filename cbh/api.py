@@ -193,7 +193,7 @@ def load_or_create_token() -> str:
             except FileExistsError:
                 continue
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                stream.write(token + "\\n")
+                stream.write(token + "\n")
                 stream.flush()
                 os.fsync(stream.fileno())
             return token
