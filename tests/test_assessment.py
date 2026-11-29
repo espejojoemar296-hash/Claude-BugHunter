@@ -58,6 +58,20 @@ class AssessmentTests(unittest.TestCase):
             persisted = json.loads((job_dir / "state.json").read_text(encoding="utf-8"))
             self.assertEqual(persisted["status"], "interrupted")
 
+    def test_scan_stops_at_wall_clock_budget_and_marks_partial_result(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sample.py").write_text("print('safe')\\n", encoding="utf-8")
+            with patch.object(assessment, "_MAX_SCAN_SECONDS", 1), \\
+                 patch.object(assessment.time, "monotonic", side_effect=[0.0, 2.0]):
+                result = assessment._scan(root, "time-limited")
+            self.assertTrue(result["time_limit_reached"])
+            self.assertEqual(result["files_scanned"], 0)
+
     def test_local_scan_includes_python_ast_taint_trace(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

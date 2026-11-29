@@ -208,6 +208,23 @@ class LocalApiTests(unittest.TestCase):
                 self.assertEqual(again["restored_count"], 0)
                 self.assertEqual(again["skipped_count"], 1)
 
+    def test_workspace_backup_includes_engagement_report_drafts(self):
+        import tempfile
+        import zipfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from cbh.api import _workspace_backup_bytes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / ".bughunter-engagements" / "demo"
+            folder.mkdir(parents=True)
+            (folder / "report.md").write_text("# Engagement draft", encoding="utf-8")
+            with patch("cbh.api.Path.cwd", return_value=root):
+                payload = _workspace_backup_bytes()
+            with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+                self.assertIn(".bughunter-engagements/demo/report.md", archive.namelist())
+
     def test_workspace_restore_rejects_path_traversal_and_corrupt_manifest(self):
         import io
         import zipfile

@@ -16,6 +16,7 @@ _SKIP_DIRS = {".git", ".hg", ".svn", ".venv", "venv", "env", "__pycache__", "nod
 _TEXT_EXTS = {".py", ".kt", ".java", ".js", ".jsx", ".ts", ".tsx", ".go", ".rs", ".php", ".rb", ".cs", ".c", ".h", ".cpp", ".swift", ".sh", ".sql", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf", ".json", ".xml", ".properties", ".gradle", ".md", ".txt", ".html", ".css"}
 _DOC_EXTS = {".pdf", ".docx"}
 _MAX_FILES, _MAX_FILE_BYTES, _MAX_TOTAL_BYTES = 5000, 1_500_000, 50_000_000
+_MAX_SCAN_SECONDS = 180
 _SECRET_PATTERNS = [
     ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
     ("token_assignment", re.compile(r"(?i)\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|password)\b\s*[:=]\s*['\"]?([A-Za-z0-9_./+=-]{12,})")),
@@ -100,13 +101,21 @@ def _persist(root, state):
 
 def _scan(root, aid):
     findings, scanned, skipped, total = [], 0, 0, 0
+    deadline = time.monotonic() + _MAX_SCAN_SECONDS
+    timed_out = False
     evidence = root / ".bughunter-assessments" / aid / "evidence"
     evidence.mkdir(parents=True, exist_ok=True)
     for current, dirs, files in os.walk(root):
         if _STOP.is_set(): break
+        if time.monotonic() >= deadline:
+            timed_out = True
+            break
         dirs[:] = [d for d in dirs if d not in _SKIP_DIRS and not d.startswith(".") and not (Path(current) / d).is_symlink()]
         for name in files:
             if _STOP.is_set(): break
+            if time.monotonic() >= deadline:
+                timed_out = True
+                break
             path = Path(current) / name
             if path.is_symlink() or (path.suffix.lower() not in (_TEXT_EXTS | _DOC_EXTS) and not path.name.lower().startswith(".env") and path.name.lower() not in ("dockerfile", "makefile")): continue
             try:
@@ -119,6 +128,9 @@ def _scan(root, aid):
                 scanned += 1
                 rel = path.relative_to(root).as_posix()
                 for number, line in enumerate(text.splitlines(), 1):
+                    if time.monotonic() >= deadline:
+                        timed_out = True
+                        break
                     for category, pattern, guidance in _RULES:
                         if pattern.search(line):
                             item = {"path": rel, "line": number, "category": category, "severity": "review", "status": "CANDIDATE_NOT_CONFIRMED", "snippet": _redact(line.strip()), "guidance": guidance}
@@ -150,14 +162,15 @@ def _scan(root, aid):
                             break
             except (OSError, UnicodeError, zipfile.BadZipFile, KeyError, ElementTree.ParseError):
                 skipped += 1
-            if scanned >= _MAX_FILES or len(findings) >= 1000: break
-        if scanned >= _MAX_FILES or len(findings) >= 1000: break
+            if timed_out or scanned >= _MAX_FILES or len(findings) >= 1000: break
+        if timed_out or scanned >= _MAX_FILES or len(findings) >= 1000: break
     unique = {}
     for item in findings: unique.setdefault(item["deduplication_key"], item)
     findings = [_triage(item) for item in unique.values()]
     findings.sort(key=lambda item: (-item["risk_score"], item["path"], item["line"], item["category"]))
     _atomic_json(evidence / "findings.json", findings)
-    return {"files_scanned": scanned, "files_skipped": skipped, "bytes_scanned": total, "findings": findings}
+    return {"files_scanned": scanned, "files_skipped": skipped, "bytes_scanned": total,
+            "time_limit_reached": timed_out, "findings": findings}
 
 def _simulate(findings):
     cats = {x["category"] for x in findings}
@@ -210,7 +223,7 @@ def _worker(root, state):
         priority_counts = {}
         for item in result["findings"]:
             priority_counts[item["priority"]] = priority_counts.get(item["priority"], 0) + 1
-        lines = ["# BugHunterAI Local Assessment Draft", "", "> Draft only. Heuristic candidates are not confirmed vulnerabilities.", "> Priority scores rank manual review effort; they do not establish exploitability.", "> Local-only run: no target was contacted and no target code was executed.", "", "## Summary", "", "- Files scanned: " + str(result["files_scanned"]), "- Files skipped: " + str(result["files_skipped"]), "- Candidate findings: " + str(len(result["findings"])), "- Priority counts: " + json.dumps(priority_counts, sort_keys=True), "- Safe verification: " + json.dumps(state.get("verification_summary", {}), sort_keys=True), "- Network requests: 0", "", "## Findings", ""]
+        lines = ["# BugHunterAI Local Assessment Draft", "", "> Draft only. Heuristic candidates are not confirmed vulnerabilities.", "> Priority scores rank manual review effort; they do not establish exploitability.", "> Local-only run: no target was contacted and no target code was executed.", "", "## Summary", "", "- Files scanned: " + str(result["files_scanned"]), "- Files skipped: " + str(result["files_skipped"]), "- Time limit reached: " + str(result.get("time_limit_reached", False)), "- Candidate findings: " + str(len(result["findings"])), "- Priority counts: " + json.dumps(priority_counts, sort_keys=True), "- Safe verification: " + json.dumps(state.get("verification_summary", {}), sort_keys=True), "- Network requests: 0", "", "## Findings", ""]
         if not result["findings"]: lines.append("No candidate patterns detected by enabled checks.")
         for item in result["findings"]:
             lines.extend(["### " + item["category"], "", "- Location: " + item["path"] + ":" + str(item["line"]), "- Review priority: " + item["priority"] + " (score " + str(item["risk_score"]) + ")", "- Confidence: " + item.get("confidence", "heuristic_only"), "- Status: " + item["status"], "- Safe verification: " + item.get("verification_status", "UNVERIFIED") + " — " + item.get("verification_note", "not run"), "- Evidence: " + item["snippet"], "- Data-flow trace: " + item.get("trace", "not available"), "- Review: " + item["guidance"], ""])

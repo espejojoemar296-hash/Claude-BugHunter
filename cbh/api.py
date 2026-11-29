@@ -393,7 +393,7 @@ def _workspace_backup_bytes():
     import zipfile
 
     root = Path.cwd().resolve()
-    allowed = ("findings", "evidence", "reports", "drafts", ".bughunter-assessments")
+    allowed = ("findings", "evidence", "reports", "drafts", ".bughunter-assessments", ".bughunter-engagements")
     output = io.BytesIO()
     manifest = {"schema_version": 1, "created_at": int(time.time()), "files": []}
     total = 0
@@ -449,7 +449,7 @@ def _restore_workspace_backup(payload):
 
     if not isinstance(payload, (bytes, bytearray)) or not payload or len(payload) > 20_000_000:
         raise ValueError("backup archive must be between 1 byte and 20 MB")
-    allowed = {"findings", "evidence", "reports", "drafts", ".bughunter-assessments"}
+    allowed = {"findings", "evidence", "reports", "drafts", ".bughunter-assessments", ".bughunter-engagements"}
     root = Path.cwd().resolve()
     staged = {}
     total = 0
@@ -489,15 +489,18 @@ def _restore_workspace_backup(payload):
                 raise ValueError("backup file size or path does not match its manifest")
             if item.get("sha256") != hashlib.sha256(data).hexdigest():
                 raise ValueError("backup integrity check failed")
+        # Preflight every destination before writing any file, avoiding partial restores
+        # caused by an already-present symbolic link in a later archive member.
+        for name in staged:
+            current = root
+            for part in Path(name).parts:
+                current = current / part
+                if current.is_symlink():
+                    raise ValueError("workspace contains a symbolic link at a restore path")
         restored, skipped = [], []
         for name, data in staged.items():
             relative = Path(name)
             destination = root / relative
-            current = root
-            for part in relative.parts:
-                current = current / part
-                if current.is_symlink():
-                    raise ValueError("workspace contains a symbolic link at a restore path")
             destination.parent.mkdir(parents=True, exist_ok=True)
             if destination.exists():
                 skipped.append(name)
