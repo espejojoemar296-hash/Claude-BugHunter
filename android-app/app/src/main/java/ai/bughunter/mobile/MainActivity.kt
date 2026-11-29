@@ -186,6 +186,26 @@ private fun apiPost(path: String, token: String, body: String): String {
     }
 }
 
+private const val MAX_BACKUP_BYTES = 20_000_000
+
+private fun readBounded(input: java.io.InputStream, maxBytes: Int): ByteArray {
+    require(maxBytes > 0) { "Maximum input size must be positive" }
+    val output = java.io.ByteArrayOutputStream(minOf(maxBytes, 8192))
+    val buffer = ByteArray(8192)
+    var total = 0
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        if (count == 0) continue
+        if (count > maxBytes - total) {
+            throw IllegalArgumentException("Selected backup exceeds the ${maxBytes / 1_000_000} MB limit")
+        }
+        output.write(buffer, 0, count)
+        total += count
+    }
+    return output.toByteArray()
+}
+
 private fun apiDownload(path: String, token: String): ByteArray {
     val connection = URL("http://127.0.0.1:8765" + path).openConnection() as HttpURLConnection
     connection.requestMethod = "GET"
@@ -195,7 +215,7 @@ private fun apiDownload(path: String, token: String): ByteArray {
     return try {
         val code = connection.responseCode
         if (code !in 200..299) throw IllegalStateException("Backup API returned HTTP " + code)
-        connection.inputStream.use { it.readBytes() }
+        connection.inputStream.use { readBounded(it, MAX_BACKUP_BYTES) }
     } finally {
         connection.disconnect()
     }
@@ -304,10 +324,9 @@ private fun BugHunterScreen() {
         if (uri != null) scope.launch {
             try {
                 val bytes = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    context.contentResolver.openInputStream(uri)?.use { readBounded(it, MAX_BACKUP_BYTES) }
                         ?: throw IllegalStateException("Could not read selected backup")
                 }
-                if (bytes.size > 20_000_000) throw IllegalArgumentException("Backup exceeds the 20 MB limit")
                 val result = withContext(Dispatchers.IO) { apiUpload("/workspace/restore", token, bytes) }
                 val payload = JSONObject(result)
                 backupStatus = "Restored " + payload.optInt("restored_count") +
