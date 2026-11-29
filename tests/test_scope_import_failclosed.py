@@ -10,6 +10,7 @@ flag — never silently drop an excluded host.
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from cbh import scope_import as si
 from engine.scope import _scope_from_md
@@ -49,6 +50,17 @@ class OutOfScopeFailClosed(unittest.TestCase):
             p = si.program_from_text("Out of scope\n" + tbl)
             s = _scope_of(si.render(p))
             self.assertIn(r"re:^a\.example\.com$", s.out_of_scope)
+
+
+class EmergencyStopNetworkTests(unittest.TestCase):
+    def test_metadata_download_is_blocked_when_emergency_stop_is_active(self):
+        with patch("cbh.safety.emergency_stop_active", return_value=True):
+            with patch.object(si.urllib.request, "urlopen") as opener:
+                with self.assertRaisesRegex(RuntimeError, "emergency stop"):
+                    si._download("https://example.test/metadata.json", opener)
+        opener.assert_not_called()
+
+
 
 
 if __name__ == "__main__":
