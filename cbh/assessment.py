@@ -245,12 +245,37 @@ def _worker(root, state):
     finally:
         with _LOCK: _JOB = dict(state)
 
-def _latest_state(root):
+def _safe_state_files(root):
+    """Return assessment state files confined to real child directories."""
     base = root / ".bughunter-assessments"
-    if not base.is_dir() or base.is_symlink():
-        return None
-    paths = sorted(base.glob("*/state.json"), key=lambda item: item.stat().st_mtime, reverse=True)
-    for path in paths[:100]:
+    if base.is_symlink() or not base.is_dir():
+        return []
+    try:
+        base_real = base.resolve(strict=True)
+        children = list(base.iterdir())
+    except OSError:
+        return []
+    paths = []
+    for directory in children:
+        try:
+            if directory.is_symlink() or not directory.is_dir():
+                continue
+            real_directory = directory.resolve(strict=True)
+            if real_directory.parent != base_real:
+                continue
+            path = directory / "state.json"
+            if path.is_symlink() or not path.is_file():
+                continue
+            if path.resolve(strict=True).parent != real_directory:
+                continue
+            paths.append(path)
+        except OSError:
+            continue
+    return sorted(paths, key=lambda item: item.stat().st_mtime, reverse=True)
+
+
+def _latest_state(root):
+    for path in _safe_state_files(root)[:100]:
         try:
             if path.is_symlink() or not path.is_file():
                 continue
@@ -260,8 +285,6 @@ def _latest_state(root):
         except (OSError, ValueError):
             continue
     return None
-
-
 def _mark_interrupted(root, state):
     if state.get("status") not in ("queued", "running"):
         return state
@@ -324,11 +347,8 @@ def stop():
 
 def history(root_path=None, limit=20):
     root = Path(root_path or Path.cwd()).expanduser().resolve()
-    base = root / ".bughunter-assessments"
     output = []
-    if base.is_dir() and not base.is_symlink():
-        paths = sorted(base.glob("*/state.json"), key=lambda p: p.stat().st_mtime, reverse=True)
-        for path in paths[:max(1, min(int(limit), 100))]:
+    for path in _safe_state_files(root)[:max(1, min(int(limit), 100))]:
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
                 output.append({k: data.get(k) for k in ("id", "status", "phase", "created_at", "finished_at", "summary", "verification_summary", "report", "stop_reason", "error")})
