@@ -116,6 +116,24 @@ class AssessmentTests(unittest.TestCase):
             self.assertEqual(result["files_scanned"], 0)
             self.assertEqual(result["findings"], [])
 
+    def test_assessment_history_ignores_symlinked_state_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            base = root / ".bughunter-assessments"
+            base.mkdir(parents=True)
+            outside = Path(tmp) / "outside"
+            outside.mkdir()
+            external_state = outside / "state.json"
+            external_state.write_text(json.dumps({
+                "id": "linked", "status": "running", "phase": "external",
+                "root": str(root),
+            }), encoding="utf-8")
+            (base / "linked").symlink_to(outside, target_is_directory=True)
+            regular = base / "regular"
+            regular.mkdir()
+            (regular / "state.json").symlink_to(external_state)
+            self.assertEqual(assessment._latest_state(root), None)
+            self.assertEqual(assessment.history(root), [])
 
 if __name__ == "__main__":
     unittest.main()
