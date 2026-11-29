@@ -146,5 +146,42 @@ class ReconDomainBoundaryTests(unittest.TestCase):
                     self.assertFalse(Path(args.out).exists())
 
 
+    def test_missing_authorization_stops_before_passive_lookup_and_output(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            scope_file = self.make_scope(scratch, ["example.test"])
+            args = argparse.Namespace(
+                target="example.test", out=str(Path(scratch) / "out"),
+                scope_file=scope_file, proxy=None, burp=False,
+            )
+            with patch("cbh.safety.emergency_stop_active", return_value=False):
+                with patch.object(cli, "recon_subdomains_via_crtsh") as lookup:
+                    with patch.object(cli, "recon_subdomains_via_subfinder") as subfinder:
+                        with patch.object(cli, "recon_resolve") as resolve:
+                            with patch.object(cli, "recon_http_probe") as probe:
+                                with redirect_stderr(io.StringIO()):
+                                    self.assertEqual(cli.cmd_recon(args), 1)
+
+            lookup.assert_not_called()
+            subfinder.assert_not_called()
+            resolve.assert_not_called()
+            probe.assert_not_called()
+            self.assertFalse(Path(args.out).exists())
+
+    def test_emergency_stop_blocks_recon_before_passive_lookup(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            scope_file = self.make_scope(scratch, ["example.test"])
+            args = argparse.Namespace(
+                target="example.test", out=str(Path(scratch) / "out"),
+                scope_file=scope_file, proxy=None, burp=False,
+            )
+            with patch("cbh.safety.emergency_stop_active", return_value=True):
+                with patch.object(cli, "recon_subdomains_via_crtsh") as lookup:
+                    with redirect_stderr(io.StringIO()):
+                        self.assertEqual(cli.cmd_recon(args), 1)
+
+            lookup.assert_not_called()
+            self.assertFalse(Path(args.out).exists())
+
+
 if __name__ == "__main__":
     unittest.main()
