@@ -68,3 +68,15 @@ The live AI hunt/validation mode is disabled until a separately hardened sandbox
 ## Automatic local verification
 
 Every local assessment runs a bounded verification pass after scanning. It checks that finding paths and source lines still exist, re-runs Python AST source-to-sink analysis for AST candidates, and runs a synthetic detector fixture suite. This pass is offline: zero network requests and no target code execution. A result of STATICALLY_REPRODUCED means the detector reproduces the source pattern, not that the vulnerability is exploitable or confirmed. Non-Python and heuristic-only findings remain candidates for human review.
+
+
+## Report export formats
+
+The CLI report command supports Markdown, HTML, JSON, and optional PDF export:
+
+- `cbh report finding.md --format markdown --out drafts/report.md`
+- `cbh report finding.md --format html --out drafts/report.html`
+- `cbh report finding.md --format json --out drafts/report.json`
+- `cbh report finding.md --format pdf --out drafts/report.pdf`
+
+PDF export requires the optional extra: `pip install -e ".[pdf]"`. Exported formats redact common bearer tokens, secret assignments, private-key blocks, AWS access-key IDs, and email addresses. HTML output escapes untrusted markup and disables external content. JSON explicitly marks the result as a draft. No format is submitted automatically; an operator must review it first.

@@ -1110,29 +1110,43 @@ _Attach the Foundry test file producing the exploit._
 
 def cmd_report(args: argparse.Namespace) -> int:
     finding_path = Path(args.finding)
-    if not finding_path.exists():
-        say(color(f"  finding not found: {finding_path}", "red"))
+    if not finding_path.exists() or finding_path.is_symlink():
+        say(color(f"  finding not found or unsafe: {finding_path}", "red"))
         return 2
     md = parse_finding_metadata(finding_path.read_text(encoding="utf-8"))
     platform = "h1" if args.platform == "hackerone" else args.platform
-    draft = render_report(md, platform, reporter=getattr(args, "reporter", None))
+    reporter = getattr(args, "reporter", None)
+    draft = render_report(md, platform, reporter=reporter)
+    output_format = getattr(args, "format", "markdown")
+    if output_format == "pdf" and not args.out:
+        print("[error] PDF export requires --out <path>", file=sys.stderr)
+        return 1
+    from cbh.reporting import export_report
+    try:
+        exported = export_report(
+            draft, md, platform=platform, reporter=reporter or "",
+            output_format=output_format,
+        )
+    except (ValueError, RuntimeError) as exc:
+        print(f"[error] {exc}", file=sys.stderr)
+        return 1
     if args.out:
         out_path = Path(args.out).resolve()
         cwd = Path.cwd().resolve()
-        # Ancestry check, not str.startswith (which a `<cwd>-evil` sibling bypasses).
         if cwd not in out_path.parents:
-            print("[error] --out path must be within cwd", file=sys.stderr); return 1
+            print("[error] --out path must be within cwd", file=sys.stderr)
+            return 1
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(draft, encoding="utf-8")
-        section(f"report — {args.platform}")
+        if isinstance(exported, bytes):
+            out_path.write_bytes(exported)
+        else:
+            out_path.write_text(exported, encoding="utf-8")
+        section(f"report — {args.platform} ({output_format})")
         say(f"  Draft written: {color(str(out_path), 'bold')}")
-        say()
-        say(color("Next:", "bold"))
-        say("  • Review the draft — every (fill in) needs operator content")
-        say("  • Apply evidence-hygiene before attaching screenshots")
-        say(f"  • Submit on {args.platform}")
+        say("  Redaction is applied to exported content.")
+        say("  Human review is required; no report is submitted automatically.")
     else:
-        print(draft)
+        print(exported)
     return 0
 
 
@@ -1491,6 +1505,8 @@ def main() -> int:
                           help="your platform handle for the Reporter line "
                                "(or set CBH_REPORTER); omitted -> placeholder")
     p_report.add_argument("--out", help="write draft to this path (else print to stdout)")
+    p_report.add_argument("--format", choices=["markdown", "html", "json", "pdf"], default="markdown",
+                          help="export format; PDF requires the optional reportlab dependency")
     p_report.set_defaults(func=cmd_report)
 
     p_hunt = sub.add_parser("hunt", help="discover and rank public bounty programs")
