@@ -154,6 +154,20 @@ class AuthorizationVaultTests(unittest.TestCase):
         with self.assertRaisesRegex(AuthorizationError, "timezone"):
             self.record(expires_at="2030-01-01T00:00:00")
 
+    def test_successful_authorization_is_denied_when_audit_write_fails(self):
+        result = self.record()
+        with patch("cbh.authorization._append_audit", return_value=False):
+            with self.assertRaisesRegex(AuthorizationError, "audit log is unavailable"):
+                verify_authorization(
+                    self.vault / result["record_file"], target="api.example.com",
+                    scope_file=self.scope,
+                )
+
+    def test_evidence_record_is_removed_when_creation_audit_fails(self):
+        with patch("cbh.authorization._append_audit", return_value=False):
+            with self.assertRaisesRegex(AuthorizationError, "evidence creation was blocked"):
+                self.record()
+        self.assertEqual(list(self.vault.glob("*.json")), [])
 
 if ( __name__ == "__main__" ):
     unittest.main()
