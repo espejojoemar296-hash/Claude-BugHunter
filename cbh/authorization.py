@@ -12,6 +12,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -153,14 +154,16 @@ def _record_mac(record: dict, key: bytes) -> str:
 
 def _append_audit(vault: Path, action: str, *, record_id: str = "",
                   target: str = "", outcome: str = "", reason: str = "",
-                  create_key: bool = False) -> None:
+                  create_key: bool = False) -> bool:
+    """Append one authenticated audit event; return False on every write failure."""
+    fd = None
     try:
         if vault.is_symlink() or not vault.is_dir():
-            return
+            return False
         key = _vault_key(vault, create=create_key)
         audit_path = vault / "audit.jsonl"
         if audit_path.is_symlink():
-            return
+            return False
         event = {
             "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "action": action,
@@ -172,15 +175,25 @@ def _append_audit(vault: Path, action: str, *, record_id: str = "",
         canonical = json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         event["event_hmac"] = hmac.new(key, canonical, hashlib.sha256).hexdigest()
         line = (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
-        fd = os.open(str(audit_path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        try:
-            os.write(fd, line)
-        finally:
-            os.close(fd)
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(str(audit_path), flags, 0o600)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            return False
+        os.fchmod(fd, 0o600)
+        remaining = memoryview(line)
+        while remaining:
+            written = os.write(fd, remaining)
+            if written <= 0:
+                raise OSError("audit log write was incomplete")
+            remaining = remaining[written:]
+        os.fsync(fd)
+        return True
     except (OSError, AuthorizationError):
-        # Audit failure must not turn a denied authorization into an allowed one.
-        return
-
+        return False
+    finally:
+        if fd is not None:
+            os.close(fd)
 
 def create_evidence_record(
     *,
@@ -302,8 +315,13 @@ def create_evidence_record(
         record_path.chmod(0o600)
     except OSError:
         pass
-    _append_audit(vault, "authorization_record_created", record_id=record_id,
-                  outcome="created", create_key=False)
+    if not _append_audit(vault, "authorization_record_created", record_id=record_id,
+                         outcome="created", create_key=False):
+        try:
+            record_path.unlink()
+        except OSError:
+            pass
+        raise AuthorizationError("authorization audit log is unavailable; evidence creation was blocked")
     return {"record_file": record_path.name, "record_id": record_id,
             "policy_sha256": record["policy_sha256"], "captured_at": captured,
             "expires_at": record["expires_at"]}
@@ -451,8 +469,9 @@ def verify_authorization(
             _append_audit(vault, "authorization_check", target=target,
                           outcome="denied", reason=str(exc), create_key=False)
         raise
-    if audit:
-        _append_audit(vault, "authorization_check",
-                      record_id=result.get("record_id", ""), target=target,
-                      outcome="authorized", create_key=False)
+    if audit and not _append_audit(
+        vault, "authorization_check", record_id=result.get("record_id", ""),
+        target=target, outcome="authorized", create_key=False,
+    ):
+        raise AuthorizationError("authorization audit log is unavailable; network activity is blocked")
     return result
