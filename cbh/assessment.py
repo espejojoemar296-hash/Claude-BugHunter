@@ -41,7 +41,17 @@ def _atomic_json(path, value):
 def _read_document(path):
     suffix = path.suffix.lower()
     if suffix == ".docx":
-        with zipfile.ZipFile(path) as archive: raw = archive.read("word/document.xml")
+        # A small compressed DOCX can expand into a huge XML member. Bound the
+        # decompressed member independently of the outer file-size limit.
+        max_xml_bytes = 10_000_000
+        with zipfile.ZipFile(path) as archive:
+            info = archive.getinfo("word/document.xml")
+            if info.file_size > max_xml_bytes:
+                raise ValueError("DOCX document XML exceeds the extraction limit")
+            with archive.open(info, "r") as stream:
+                raw = stream.read(max_xml_bytes + 1)
+            if len(raw) > max_xml_bytes:
+                raise ValueError("DOCX document XML exceeds the extraction limit")
         root = ElementTree.fromstring(raw)
         return "\n".join(node.text or "" for node in root.iter() if node.tag.endswith("}t"))
     if suffix == ".pdf":
@@ -160,7 +170,7 @@ def _scan(root, aid):
                         findings.append(item)
                         if len(findings) >= 1000:
                             break
-            except (OSError, UnicodeError, zipfile.BadZipFile, KeyError, ElementTree.ParseError):
+            except (OSError, UnicodeError, zipfile.BadZipFile, KeyError, ValueError, ElementTree.ParseError):
                 skipped += 1
             if timed_out or scanned >= _MAX_FILES or len(findings) >= 1000: break
         if timed_out or scanned >= _MAX_FILES or len(findings) >= 1000: break
