@@ -13,7 +13,7 @@ Before a target can be approved for network reconnaissance:
 5. Confirm the authorization checkbox. This is an operator attestation; BugHunterAI does not infer permission from public asset lists.
 6. Approve the target only after the API verifies the new evidence against the reviewed scope file.
 
-The API stores the policy snapshot and a SHA-256 digest in the local `.bughunter-authorization/` vault. The evidence record is authenticated with a local integrity key; the audit log records creation and authorization checks. The vault is excluded from Git by `.gitignore`.
+The API stores the policy snapshot and a SHA-256 digest in the local `.bughunter-authorization/` vault. The evidence record is authenticated with a local integrity key; the audit log records creation and authorization checks. The vault is excluded from Git by `.gitignore`. Successful authorization checks fail closed if the audit log cannot be safely appended; evidence creation is also rejected and the new record removed if its creation event cannot be logged. A failed denial-log write never changes a denied decision into an allowed one.
 
 Evidence is rejected if it is missing, malformed, expired, more than seven days old, has a changed scope file, has a missing or modified policy snapshot, if the live policy page has changed or cannot be fetched, or if the record integrity check fails. A new record must be created after reviewing a changed program policy. The operator must still review the official page and captured text; an unchanged page hash is not legal authorization or proof that a particular test is permitted. Live policy fetches are restricted to supported platform domains (HackerOne, Bugcrowd, Intigriti, and YesWeHack) to prevent the local API from becoming a general-purpose URL fetcher.
 
@@ -51,7 +51,7 @@ Offline synthetic mock runs do not contact targets and do not require authorizat
 
 ## Global emergency stop
 
-The Android Dashboard's **Emergency Stop — All Network Activity** writes a local stop marker shared by the API, CLI, and engine recon code. It blocks new public discovery and network recon requests; unreadable or malformed stop markers fail closed. An already in-flight network request may finish, but subsequent requests are blocked. Use **Resume Network Activity** only after the operator has reviewed the reason for the stop.
+The Android Dashboard's **Emergency Stop — All Network Activity** writes a local stop marker shared by the API, CLI, and engine recon code. It blocks new public discovery and network recon requests; unreadable or malformed stop markers fail closed. An already in-flight network request may finish, but subsequent requests are blocked. Public program-metadata downloads check the stop marker immediately before each outbound request, so a discovery run cannot continue issuing requests to later sources after the stop is activated. Fresh local cache reads do not require network access. Use **Resume Network Activity** only after the operator has reviewed the reason for the stop.
 
 The marker defaults to `~/.config/claude-bughunter/emergency-stop.json`. Set `CBH_EMERGENCY_STOP_FILE` to override it for isolated tests.
 
@@ -80,3 +80,6 @@ The CLI report command supports Markdown, HTML, JSON, and optional PDF export:
 - `cbh report finding.md --format pdf --out drafts/report.pdf`
 
 PDF export requires the optional extra: `pip install -e ".[pdf]"`. Exported formats redact common bearer tokens, secret assignments, private-key blocks, AWS access-key IDs, and email addresses. HTML output escapes untrusted markup and disables external content. JSON explicitly marks the result as a draft. No format is submitted automatically; an operator must review it first.
+
+
+Assessment history and interrupted-job recovery ignore symlinked state files and symlinked assessment directories; state records are read only from real child directories inside the workspace assessment folder.
