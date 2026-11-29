@@ -113,6 +113,8 @@ def _run_action(action: str, repo_root: Path) -> dict:
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise RuntimeError("fixed local unit-test command failed: " + type(exc).__name__)
+        if proc.returncode != 0:
+            raise RuntimeError("local self-test failed: " + proc.stdout[-1200:])
         return {"exit_code": proc.returncode, "test_output": proc.stdout[-8000:]}
     raise ValueError("unsupported action")
 

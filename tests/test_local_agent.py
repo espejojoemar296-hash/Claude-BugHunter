@@ -67,6 +67,14 @@ class LocalAgentTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             local_agent.enqueue("health", link)
 
+    def test_failed_self_test_is_not_reported_as_completed(self):
+        local_agent.enqueue("self-test", self.state)
+        failed = type("Completed", (), {"returncode": 1, "stdout": "unit test failed"})()
+        with patch("cbh.local_agent.subprocess.run", return_value=failed):
+            result = local_agent.run_once(self.state, self.repo)
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("unit test failed", result["error"])
+
     def test_run_once_empty_queue(self):
         self.assertIsNone(local_agent.run_once(self.state, self.repo))
 
