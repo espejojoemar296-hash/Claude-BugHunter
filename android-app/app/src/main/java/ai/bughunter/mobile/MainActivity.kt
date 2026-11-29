@@ -237,8 +237,6 @@ private fun workspaceFiles(json: JSONObject, key: String): List<WorkspaceFile> {
 @Composable
 private fun BugHunterScreen() {
     val context = LocalContext.current.applicationContext
-    val latestConnected by rememberUpdatedState(connected)
-    val latestBusy by rememberUpdatedState(busy)
     var token by remember { mutableStateOf("") }
     var connected by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Connect to the Termux engine on this device.") }
@@ -273,6 +271,8 @@ private fun BugHunterScreen() {
     var emergencyStopStatus by remember { mutableStateOf("Global network stop is not active.") }
     var assessmentRunning by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    val latestConnected by rememberUpdatedState(connected)
+    val latestBusy by rememberUpdatedState(busy)
     var activeSection by rememberSaveable { mutableStateOf("Dashboard") }
     var auditSummary by remember { mutableStateOf("No source audit report found.") }
     var verificationSummary by remember { mutableStateOf("No verification workspaces found.") }
