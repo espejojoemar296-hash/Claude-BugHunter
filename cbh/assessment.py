@@ -272,7 +272,8 @@ def start(root_path=None, program=None):
         if _JOB.get("status") in ("running", "queued") and thread_alive:
             return False, dict(_JOB)
         if _JOB.get("status") in ("running", "queued") and not thread_alive:
-            _JOB = _mark_interrupted(root, _JOB)
+            previous_root = Path(_JOB.get("root") or root).expanduser().resolve()
+            _JOB = _mark_interrupted(previous_root, _JOB)
         elif _JOB.get("status") == "idle":
             previous = _latest_state(root)
             if previous and previous.get("status") in ("running", "queued"):
