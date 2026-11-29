@@ -80,6 +80,27 @@ class ApprovedEngagementTests(unittest.TestCase):
             self.assertEqual(result["mode"], "deterministic-no-ai")
             self.assertEqual(runner.phases, ["recon", "rank", "map", "report"])
 
+    def test_symlinked_scope_file_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = self._fixture(root)
+            linked = root / "linked-scope.md"
+            linked.symlink_to(root / "scope.md")
+            data = json.loads(config.read_text(encoding="utf-8"))
+            data["scope_file"] = "linked-scope.md"
+            config.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "symbolic link"):
+                run_approved_engagement(config, mock=True)
+
+    def test_symlinked_config_file_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = self._fixture(root)
+            linked = root / "linked-approved.json"
+            linked.symlink_to(config)
+            with self.assertRaisesRegex(ValueError, "symbolic link"):
+                run_approved_engagement(linked, mock=True)
+
     def test_live_ai_hunting_is_blocked_without_hardened_sandbox(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = self._fixture(Path(tmp))
