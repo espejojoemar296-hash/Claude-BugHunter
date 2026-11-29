@@ -158,7 +158,7 @@ private fun apiCall(path: String, token: String): String {
     return try {
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val body = stream.bufferedReader().use { it.readText() }
+        val body = stream.use { readBounded(it, MAX_API_RESPONSE_BYTES).toString(Charsets.UTF_8) }
         if (code !in 200..299) throw IllegalStateException("API returned HTTP " + code + ": " + body)
         body
     } finally {
@@ -178,7 +178,7 @@ private fun apiPost(path: String, token: String, body: String): String {
         connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
         val code = connection.responseCode
         val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-        val response = stream.bufferedReader().use { it.readText() }
+        val response = stream.use { readBounded(it, MAX_API_RESPONSE_BYTES).toString(Charsets.UTF_8) }
         if (code !in 200..299) throw IllegalStateException("API returned HTTP " + code + ": " + response)
         response
     } finally {
@@ -187,6 +187,7 @@ private fun apiPost(path: String, token: String, body: String): String {
 }
 
 private const val MAX_BACKUP_BYTES = 20_000_000
+private const val MAX_API_RESPONSE_BYTES = 2_000_000
 
 private fun readBounded(input: java.io.InputStream, maxBytes: Int): ByteArray {
     require(maxBytes > 0) { "Maximum input size must be positive" }
