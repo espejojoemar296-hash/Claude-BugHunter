@@ -14,13 +14,12 @@ class SafeVerificationTests(unittest.TestCase):
         self.assertEqual(result["execution"], "AST parse only; no code executed")
 
     def test_ast_finding_is_reproduced_but_not_confirmed(self):
-        source = (
-            "from flask import request\n"
-            "def route(cursor):\n"
-            "    value = request.args.get('name')\n"
-            "    query = 'SELECT * FROM users WHERE name = ' + value\n"
-            "    cursor.execute(query)\n"
-        )
+        source = """from flask import request
+def route(cursor):
+    value = request.args.get('name')
+    query = f"SELECT * FROM users WHERE name = '{value}'"
+    cursor.execute(query)
+"""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "route.py").write_text(source, encoding="utf-8")
