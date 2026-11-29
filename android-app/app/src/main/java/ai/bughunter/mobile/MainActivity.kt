@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
@@ -724,6 +725,7 @@ private fun BugHunterScreen() {
                             OutlinedTextField(
                                 value = token, onValueChange = { token = it },
                                 label = { Text("Termux API token") },
+                                visualTransformation = PasswordVisualTransformation(),
                                 modifier = Modifier.fillMaxWidth(), singleLine = true
                             )
                             Button(onClick = { refresh() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
