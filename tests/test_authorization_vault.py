@@ -71,6 +71,17 @@ class AuthorizationVaultTests(unittest.TestCase):
             verify_authorization(self.vault / result["record_file"],
                                  target="api.example.com", scope_file=self.scope)
 
+    def test_symlinked_vault_directory_is_rejected(self):
+        result = self.record()
+        real_vault = self.root / ".authorization-vault-real"
+        self.vault.rename(real_vault)
+        self.vault.symlink_to(real_vault, target_is_directory=True)
+        with self.assertRaisesRegex(AuthorizationError, "vault directory"):
+            verify_authorization(
+                self.vault / result["record_file"],
+                target="api.example.com", scope_file=self.scope,
+            )
+
     def test_live_policy_page_change_invalidates_evidence(self):
         result = self.record()
         with patch(
