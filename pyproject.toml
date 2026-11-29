@@ -15,7 +15,8 @@ dependencies = ["pypdf>=5"]
 
 [project.optional-dependencies]
 # `requests` is optional — cbh falls back to urllib when it's absent.
-http = ["requests"]\npdf = ["reportlab>=4.0"]
+http = ["requests"]
+pdf = ["reportlab>=4.0"]
 
 [project.urls]
 Homepage = "https://github.com/elementalsouls/Claude-BugHunter"

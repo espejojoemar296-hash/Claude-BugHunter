@@ -570,6 +570,17 @@ private fun BugHunterScreen() {
         }
     }
 
+    // Retry the saved local connection while the app is open. This recovers
+    // automatically when the Termux API is restarted or temporarily unavailable.
+    LaunchedEffect(token, connected) {
+        if (token.isNotBlank() && !connected) {
+            while (true) {
+                delay(15000)
+                if (!connected && !busy) refresh()
+            }
+        }
+    }
+
     fun startDiscovery() {
         if (token.isBlank()) {
             status = "Connect to the Termux engine first."

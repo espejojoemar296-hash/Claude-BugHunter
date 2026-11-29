@@ -928,11 +928,19 @@ def make_handler(token: str):
 def serve(host="127.0.0.1", port=8765):
     if host not in ("127.0.0.1", "localhost"):
         raise ValueError("CBH API may only bind to loopback")
+    token_file = token_path()
+    token_existed = token_file.exists()
     token = load_or_create_token()
     server = ThreadingHTTPServer((host, int(port)), make_handler(token))
     print("BugHunter AI local API listening on " + host + ":" + str(port), flush=True)
-    print("Paste this API token into the Android app (shown only at startup):", flush=True)
-    print(token, flush=True)
+    if sys.stdout.isatty():
+        if not token_existed:
+            print("Paste this one-time API token into the Android app:", flush=True)
+            print(token, flush=True)
+        else:
+            print("The existing API token is retained; the Android app reconnects with its encrypted saved token.", flush=True)
+    else:
+        print("Background service started; API token was not written to the service log.", flush=True)
     print("Keep this Termux session running. Press Ctrl+C to stop.", flush=True)
     try:
         server.serve_forever()

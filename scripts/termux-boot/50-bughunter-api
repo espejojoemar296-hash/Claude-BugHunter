@@ -1,0 +1,39 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# Termux:Boot entry point. Keep this file executable.
+set -eu
+
+SCRIPT_PATH="$(readlink -f "$0")"
+REPO_ROOT="$(cd "$(dirname "$SCRIPT_PATH")/../.." && pwd)"
+STATE_DIR="$HOME/.local/state/claude-bughunter"
+PID_FILE="$STATE_DIR/api-supervisor.pid"
+LOG_FILE="$STATE_DIR/api.log"
+
+if [ ! -f "$REPO_ROOT/cbh/api.py" ]; then
+  echo "BugHunterAI repository not found at $REPO_ROOT" >&2
+  exit 1
+fi
+
+mkdir -p "$STATE_DIR"
+chmod 700 "$STATE_DIR"
+touch "$LOG_FILE"
+chmod 600 "$LOG_FILE"
+
+if [ -f "$PID_FILE" ]; then
+  OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
+  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+    OLD_CMD="$(tr '\000' ' ' < "/proc/$OLD_PID/cmdline" 2>/dev/null || true)"
+    case "$OLD_CMD" in
+      *"50-bughunter-api"*) exit 0 ;;
+    esac
+  fi
+fi
+
+cd "$REPO_ROOT"
+echo "Starting BugHunterAI local API supervisor" >> "$LOG_FILE"
+echo "$$" > "$PID_FILE"
+
+# Restart the loopback-only API if it exits unexpectedly.
+while true; do
+  python -m cbh.api >> "$LOG_FILE" 2>&1 || true
+  sleep 5
+done

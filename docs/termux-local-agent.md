@@ -58,3 +58,31 @@ the local agent handles its own Termux-side allowlisted jobs.
   any separately invoked BugHunterAI recon workflow.
 - This local worker is not a substitute for the separately hardened behavioral
   testing sandbox.
+
+
+## Automatic startup and reconnection (one-time setup)
+
+The Android app stores its API token in Android Keystore-backed encrypted
+storage. It retries a disconnected local API every 15 seconds while the app
+is open. To start the Termux API automatically after an Android reboot, install
+the free **Termux:Boot** companion from the same trusted distribution source as
+Termux, open Termux:Boot once, then run this once from the repository root:
+
+    bash scripts/install-termux-boot.sh
+
+The installer places a startup link in `~/.termux/boot/`. On device boot, the
+script starts the loopback-only API and restarts it if the process exits. It
+does not open a network port or expose the API outside the device. Launch
+BugHunterAI after reboot; it reconnects using the saved encrypted token.
+
+Android may still stop background processes if Termux is force-stopped, the
+device vendor applies aggressive battery management, or Termux:Boot is
+disabled. Exempt Termux and Termux:Boot from battery optimization if needed.
+If Termux is force-stopped, Android prevents its boot receiver from running
+again until Termux is manually opened. This is a one-time setup, not a
+guarantee of an unkillable background process.
+
+The boot service logs to
+`~/.local/state/claude-bughunter/api.log` with private file permissions.
+The API never writes its bearer token to that background log. The token is
+shown only on the first interactive API startup, when it is created.
