@@ -167,6 +167,38 @@ class ReconDomainBoundaryTests(unittest.TestCase):
             probe.assert_not_called()
             self.assertFalse(Path(args.out).exists())
 
+    def test_out_of_scope_root_is_rejected_before_policy_revalidation(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            scope_file = self.make_scope(scratch, ["example.test"])
+            args = argparse.Namespace(
+                target="outside.test", out=str(Path(scratch) / "out"),
+                scope_file=scope_file, authorization_file="unused.json",
+                proxy=None, burp=False,
+            )
+            with patch("cbh.safety.emergency_stop_active", return_value=False):
+                with patch("cbh.authorization.verify_authorization") as verify:
+                    with redirect_stderr(io.StringIO()):
+                        self.assertEqual(cli.cmd_recon(args), 1)
+            verify.assert_not_called()
+            self.assertFalse(Path(args.out).exists())
+
+    def test_symlinked_scope_file_is_rejected(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            real_scope = self.make_scope(scratch, ["example.test"])
+            link = Path(scratch) / "linked-scope.md"
+            link.symlink_to(real_scope)
+            args = argparse.Namespace(
+                target="example.test", out=str(Path(scratch) / "out"),
+                scope_file=str(link), authorization_file="unused.json",
+                proxy=None, burp=False,
+            )
+            with patch("cbh.safety.emergency_stop_active", return_value=False):
+                with patch("cbh.authorization.verify_authorization") as verify:
+                    with redirect_stderr(io.StringIO()):
+                        self.assertEqual(cli.cmd_recon(args), 1)
+            verify.assert_not_called()
+            self.assertFalse(Path(args.out).exists())
+
     def test_emergency_stop_blocks_recon_before_passive_lookup(self):
         with tempfile.TemporaryDirectory() as scratch:
             scope_file = self.make_scope(scratch, ["example.test"])
