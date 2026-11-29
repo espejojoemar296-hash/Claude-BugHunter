@@ -74,6 +74,27 @@ class LocalApiTests(unittest.TestCase):
                         self.assertNotIn(b"user@example.com", body)
                         self.assertIn("attachment;", response.headers.get("Content-Disposition", ""))
 
+    def test_report_export_route_reports_missing_optional_pdf_dependency(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "reports").mkdir()
+            (root / "reports" / "draft.md").write_text("# Draft", encoding="utf-8")
+            with patch("cbh.api.Path.cwd", return_value=root), \\
+                 patch("cbh.reporting.export_report", side_effect=RuntimeError("PDF export requires the optional dependency")):
+                request = Request(
+                    self.base + "/reports/export?path=reports/draft.md&format=pdf",
+                    headers={"Authorization": "Bearer test-secret"},
+                )
+                with self.assertRaises(HTTPError) as caught:
+                    urlopen(request, timeout=3)
+                self.assertEqual(caught.exception.code, 400)
+                payload = json.loads(caught.exception.read().decode("utf-8"))
+                self.assertIn("optional dependency", payload["error"])
+
     def test_report_export_route_rejects_traversal_and_unknown_formats(self):
         from urllib.parse import quote
 

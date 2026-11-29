@@ -738,7 +738,7 @@ def make_handler(token: str):
                     self.send_header("Cache-Control", "no-store")
                     self.end_headers()
                     self.wfile.write(payload)
-                except (ValueError, OSError) as exc:
+                except (ValueError, OSError, RuntimeError) as exc:
                     self._send(400, {"error": str(exc)[:240]})
                 return
             if route == "/workspace/backup":
