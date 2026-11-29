@@ -15,7 +15,7 @@ Before a target can be approved for network reconnaissance:
 
 The API stores the policy snapshot and a SHA-256 digest in the local `.bughunter-authorization/` vault. The evidence record is authenticated with a local integrity key; the audit log records creation and authorization checks. The vault is excluded from Git by `.gitignore`.
 
-Evidence is rejected if it is missing, malformed, expired, more than seven days old, has a changed scope file, has a missing or modified policy snapshot, or fails its record integrity check. A new record must be created after reviewing a changed program policy. This snapshot workflow does not itself fetch or certify the platform's current policy page, so the operator must re-check the official page before creating or renewing evidence.
+Evidence is rejected if it is missing, malformed, expired, more than seven days old, has a changed scope file, has a missing or modified policy snapshot, if the live policy page has changed or cannot be fetched, or if the record integrity check fails. A new record must be created after reviewing a changed program policy. The operator must still review the official page and captured text; an unchanged page hash is not legal authorization or proof that a particular test is permitted.
 
 ## Asset matching rules
 

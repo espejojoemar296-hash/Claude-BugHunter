@@ -82,8 +82,11 @@ def run_approved_engagement(config_path, *, max_hunts=10, parallel=2,
         if repository_root not in authorization_path.parents or authorization_path.is_symlink():
             raise ValueError("authorization evidence must remain inside the repository")
         from cbh.authorization import verify_authorization
-        for seed in seeds:
-            verify_authorization(authorization_path, target=seed, scope_file=scope_file)
+        for index, seed in enumerate(seeds):
+            verify_authorization(
+                authorization_path, target=seed, scope_file=scope_file,
+                check_live_policy=(index == 0),
+            )
         authorization_record = json.loads(authorization_path.read_text(encoding="utf-8"))
         # Narrow the engine's live scope to the separately authorized asset list.
         # Bare host entries become exact-host regex rules; only explicit wildcards,

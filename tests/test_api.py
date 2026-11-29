@@ -239,7 +239,9 @@ class LocalApiTests(unittest.TestCase):
                 self.base + "/authorization/record", data=body, method="POST",
                 headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
             )
-            with patch("cbh.api.Path.cwd", return_value=root):
+            with patch("cbh.api.Path.cwd", return_value=root), \
+                 patch("cbh.authorization._fetch_policy_page",
+                       return_value=(b"synthetic current policy page", "https://platform.example/programs/demo/policy")):
                 with urlopen(req, timeout=3) as response:
                     self.assertEqual(response.status, 201)
                     payload = json.loads(response.read().decode("utf-8"))
@@ -263,7 +265,9 @@ class LocalApiTests(unittest.TestCase):
                 ]),
                 encoding="utf-8",
             )
-            with patch("cbh.api.Path.cwd", return_value=root):
+            with patch("cbh.api.Path.cwd", return_value=root), \
+                 patch("cbh.authorization._fetch_policy_page",
+                       return_value=(b"synthetic current policy page", "https://platform.example/programs/demo/policy")):
                 from cbh.authorization import create_evidence_record
                 evidence = create_evidence_record(
                     program_id="demo", program_url="https://platform.example/programs/demo",

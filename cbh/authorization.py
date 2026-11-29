@@ -12,6 +12,7 @@ import json
 import os
 import re
 import secrets
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -36,6 +37,54 @@ def _utc(value: str, field: str) -> datetime:
     if parsed.tzinfo is None:
         raise AuthorizationError(field + " must include a timezone")
     return parsed.astimezone(timezone.utc)
+
+
+
+class _HTTPSRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urlsplit(newurl)
+        if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise AuthorizationError("policy URL redirect must remain HTTPS")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _fetch_policy_page(policy_url: str) -> tuple[bytes, str]:
+    """Fetch the current official policy page over verified HTTPS for change detection."""
+    parsed = urlsplit(policy_url if isinstance(policy_url, str) else "")
+    if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password:
+        raise AuthorizationError("current policy URL must be HTTPS")
+    from cbh.safety import emergency_stop_active
+    if emergency_stop_active():
+        raise AuthorizationError("global emergency stop blocks policy network revalidation")
+    request = urllib.request.Request(
+        policy_url,
+        headers={
+            "User-Agent": "BugHunterAI-Policy-Revalidator/1.0",
+            "Accept": "text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.1",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+        },
+    )
+    opener = urllib.request.build_opener(_HTTPSRedirectHandler())
+    try:
+        with opener.open(request, timeout=12) as response:
+            final_url = response.geturl()
+            final = urlsplit(final_url)
+            if response.status != 200:
+                raise AuthorizationError("current policy page did not return HTTP 200")
+            if final.scheme.lower() != "https" or not final.hostname or final.username or final.password:
+                raise AuthorizationError("current policy page resolved to an unsafe URL")
+            content_type = response.headers.get_content_type().lower()
+            if content_type not in ("text/html", "application/xhtml+xml", "text/plain", "application/json"):
+                raise AuthorizationError("current policy page returned an unsupported content type")
+            body = response.read(MAX_POLICY_BYTES + 1)
+            if not body or len(body) > MAX_POLICY_BYTES:
+                raise AuthorizationError("current policy page is empty or exceeds the size limit")
+            return body, final_url
+    except AuthorizationError:
+        raise
+    except Exception as exc:
+        raise AuthorizationError("current program policy could not be revalidated; network activity is blocked") from exc
 
 
 def _sha256(data: bytes) -> str:
@@ -138,8 +187,9 @@ def create_evidence_record(
 ) -> dict:
     """Create a local evidence record after an explicit human authorization attestation.
 
-    policy_snapshot must be the exact text captured from the program's current
-    policy. This function does not fetch the policy or infer permission.
+    policy_snapshot is the operator-reviewed text capture. The official policy
+    URL is also fetched over verified HTTPS and its response hash is checked before
+    every live authorization decision; this function never infers permission.
     """
     if authorization_confirmed is not True:
         raise AuthorizationError("explicit confirmation of current testing authorization is required")
@@ -155,6 +205,8 @@ def create_evidence_record(
     snapshot_bytes = policy_snapshot.encode("utf-8")
     if len(snapshot_bytes) > MAX_POLICY_BYTES:
         raise AuthorizationError("policy snapshot exceeds the size limit")
+    policy_page_bytes, policy_page_url = _fetch_policy_page(policy_url)
+    policy_page_sha256 = _sha256(policy_page_bytes)
     if not isinstance(assets_in_scope, list) or not assets_in_scope:
         raise AuthorizationError("at least one explicitly authorized asset is required")
     if any(not isinstance(x, str) or not x.strip() or len(x) > 512 for x in assets_in_scope):
@@ -210,11 +262,13 @@ def create_evidence_record(
     record_id = secrets.token_hex(12)
     captured = now.isoformat(timespec="seconds")
     record = {
-        "schema_version": 1,
+        "schema_version": 2,
         "record_id": record_id,
         "program_id": program_id.strip(),
         "program_url": program_url,
         "policy_url": policy_url,
+        "policy_page_url": policy_page_url,
+        "policy_page_sha256": policy_page_sha256,
         "captured_at": captured,
         "expires_at": expiry.isoformat(timespec="seconds"),
         "reviewed_by": reviewed_by.strip(),
@@ -251,6 +305,7 @@ def _verify_authorization(
     scope_file: str | Path,
     now: datetime | None = None,
     max_age_days: int = MAX_FRESHNESS_DAYS,
+    check_live_policy: bool = True,
 ) -> dict:
     """Return verified authorization details or raise AuthorizationError.
 
@@ -267,7 +322,7 @@ def _verify_authorization(
         record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise AuthorizationError("authorization evidence is unreadable") from exc
-    if not isinstance(record, dict) or record.get("schema_version") != 1:
+    if not isinstance(record, dict) or record.get("schema_version") != 2:
         raise AuthorizationError("unsupported authorization evidence format")
     if record.get("authorization_confirmed") is not True:
         raise AuthorizationError("authorization has not been explicitly confirmed")
@@ -312,6 +367,16 @@ def _verify_authorization(
     expected_hash = str(record.get("policy_sha256") or "")
     if not re.fullmatch(r"[a-f0-9]{64}", expected_hash) or not hmac.compare_digest(_sha256(snapshot_bytes), expected_hash):
         raise AuthorizationError("policy snapshot integrity check failed")
+
+    page_hash = str(record.get("policy_page_sha256") or "")
+    page_url = str(record.get("policy_page_url") or "")
+    parsed_page = urlsplit(page_url)
+    if not re.fullmatch(r"[a-f0-9]{64}", page_hash) or parsed_page.scheme.lower() != "https" or not parsed_page.hostname:
+        raise AuthorizationError("live policy page verification metadata is missing or invalid")
+    if check_live_policy:
+        live_page, live_url = _fetch_policy_page(page_url)
+        if live_url != page_url or not hmac.compare_digest(_sha256(live_page), page_hash):
+            raise AuthorizationError("program policy page changed since evidence capture; review and create a new record")
 
     allow = record.get("assets_in_scope")
     deny = record.get("assets_out_of_scope", [])
@@ -359,6 +424,7 @@ def verify_authorization(
     now: datetime | None = None,
     max_age_days: int = MAX_FRESHNESS_DAYS,
     audit: bool = True,
+    check_live_policy: bool = True,
 ) -> dict:
     """Verify evidence; optionally append a tamper-evident audit event."""
     path = Path(evidence_file).expanduser()
@@ -367,6 +433,7 @@ def verify_authorization(
         result = _verify_authorization(
             evidence_file, target=target, scope_file=scope_file,
             now=now, max_age_days=max_age_days,
+            check_live_policy=check_live_policy,
         )
     except AuthorizationError as exc:
         if audit:

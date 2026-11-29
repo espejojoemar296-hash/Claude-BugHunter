@@ -186,7 +186,7 @@ def scan_approved_targets(approved_dir):
             if repository_root not in authorization_path.parents or authorization_path.is_symlink():
                 raise ValueError("authorization evidence path is unsafe")
             from cbh.authorization import verify_authorization
-            verify_authorization(authorization_path, target=target, scope_file=scope_path)
+            verify_authorization(authorization_path, target=target, scope_file=scope_path, check_live_policy=False)
             print(f"[approved recon] starting {target}")
             args = SimpleNamespace(
                 target=target, scope_file=str(scope_path),

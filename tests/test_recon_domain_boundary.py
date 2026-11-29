@@ -11,6 +11,14 @@ from cbh import cli
 
 
 class ReconDomainBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self.policy_patcher = patch(
+            "cbh.authorization._fetch_policy_page",
+            return_value=(b"synthetic current policy page", "https://platform.example/programs/fixture/policy"),
+        )
+        self.policy_patcher.start()
+        self.addCleanup(self.policy_patcher.stop)
+
     def make_scope(self, folder, inside, outside=()):
         path = Path(folder) / "scope.md"
         lines = ["## In scope"]

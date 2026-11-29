@@ -9,6 +9,14 @@ from cbh.engagement import run_approved_engagement
 
 
 class ApprovedEngagementTests(unittest.TestCase):
+    def setUp(self):
+        self.policy_patcher = patch(
+            "cbh.authorization._fetch_policy_page",
+            return_value=(b"synthetic current policy page", "https://platform.example/programs/local-test/policy"),
+        )
+        self.policy_patcher.start()
+        self.addCleanup(self.policy_patcher.stop)
+
     def _fixture(self, root, target="localhost:3002"):
         scope = root / "scope.md"
         scope.write_text(

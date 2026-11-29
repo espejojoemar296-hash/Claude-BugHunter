@@ -350,6 +350,11 @@ def cmd_recon(args: argparse.Namespace) -> int:
 
     # A scope match alone is not proof of permission. Require fresh, hash-checked
     # program-policy evidence and an explicit asset-level authorization record.
+    from cbh.safety import emergency_stop_active
+    if emergency_stop_active():
+        print("[error] global emergency stop is active; recon is blocked", file=sys.stderr)
+        return 1
+
     authorization_file = getattr(args, "authorization_file", None)
     if not authorization_file:
         print("[error] authorization evidence is required; scope.md alone is not authorization",
@@ -360,11 +365,6 @@ def cmd_recon(args: argparse.Namespace) -> int:
         verify_authorization(authorization_file, target=target, scope_file=scope_path)
     except Exception as exc:
         print(f"[error] authorization denied: {exc}", file=sys.stderr)
-        return 1
-
-    from cbh.safety import emergency_stop_active
-    if emergency_stop_active():
-        print("[error] global emergency stop is active; recon is blocked", file=sys.stderr)
         return 1
 
     # Fail closed: the root target itself must also pass the normal scope engine.
@@ -413,7 +413,7 @@ def cmd_recon(args: argparse.Namespace) -> int:
         if not scope.in_scope_host(host):
             continue
         try:
-            verify_authorization(authorization_file, target=host, scope_file=scope_path)
+            verify_authorization(authorization_file, target=host, scope_file=scope_path, check_live_policy=False)
         except Exception:
             continue
         authorized_candidates.add(host)

@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -17,6 +18,13 @@ class AuthorizationVaultTests(unittest.TestCase):
         self.scope.write_text("# Scope\n\n## In Scope\n- example.com\n", encoding="utf-8")
         self.vault = self.root / ".bughunter-authorization"
         self.expiry = (datetime.now(timezone.utc) + timedelta(days=2)).isoformat()
+        self.policy_url = "https://platform.example/programs/test-program/policy"
+        self.policy_patcher = patch(
+            "cbh.authorization._fetch_policy_page",
+            return_value=(b"synthetic current policy page", self.policy_url),
+        )
+        self.policy_patcher.start()
+        self.addCleanup(self.policy_patcher.stop)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -62,6 +70,18 @@ class AuthorizationVaultTests(unittest.TestCase):
         with self.assertRaisesRegex(AuthorizationError, "scope file changed"):
             verify_authorization(self.vault / result["record_file"],
                                  target="api.example.com", scope_file=self.scope)
+
+    def test_live_policy_page_change_invalidates_evidence(self):
+        result = self.record()
+        with patch(
+            "cbh.authorization._fetch_policy_page",
+            return_value=(b"changed current policy page", self.policy_url),
+        ):
+            with self.assertRaisesRegex(AuthorizationError, "policy page changed"):
+                verify_authorization(
+                    self.vault / result["record_file"],
+                    target="api.example.com", scope_file=self.scope,
+                )
 
     def test_policy_snapshot_tampering_is_detected(self):
         result = self.record()
