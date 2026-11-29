@@ -349,8 +349,9 @@ def history(root_path=None, limit=20):
     root = Path(root_path or Path.cwd()).expanduser().resolve()
     output = []
     for path in _safe_state_files(root)[:max(1, min(int(limit), 100))]:
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                output.append({k: data.get(k) for k in ("id", "status", "phase", "created_at", "finished_at", "summary", "verification_summary", "report", "stop_reason", "error")})
-            except (OSError, ValueError): pass
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            output.append({k: data.get(k) for k in ("id", "status", "phase", "created_at", "finished_at", "summary", "verification_summary", "report", "stop_reason", "error")})
+        except (OSError, ValueError):
+            pass
     return output
