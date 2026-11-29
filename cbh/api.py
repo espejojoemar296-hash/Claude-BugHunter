@@ -615,7 +615,8 @@ def _export_workspace_report(relative_path, output_format):
     }
     fmt = str(output_format or "markdown").lower()
     extension = "md" if fmt in {"md", "markdown"} else fmt
-    return bytes(rendered), content_types[fmt], resolved.stem[:80] + "." + extension
+    safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", resolved.stem).strip(".-_")[:64] or "report"
+    return bytes(rendered), content_types[fmt], safe_stem + "." + extension
 
 
 def _opportunity_details(rows):

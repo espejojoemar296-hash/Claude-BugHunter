@@ -282,6 +282,9 @@ private fun BugHunterScreen() {
     var openedFileTitle by remember { mutableStateOf<String?>(null) }
     var openedFileContent by remember { mutableStateOf("") }
     var backupStatus by remember { mutableStateOf("No backup or restore operation yet.") }
+    var exportPath by remember { mutableStateOf("") }
+    var exportFormat by remember { mutableStateOf("markdown") }
+    var exportStatus by remember { mutableStateOf("") }
     var showAllLocalFindings by remember { mutableStateOf(false) }
     var findingSearchQuery by rememberSaveable { mutableStateOf("") }
     val sections = listOf("Dashboard", "Programs", "Workspace", "Findings", "Verification", "Finance", "Settings")
@@ -299,6 +302,26 @@ private fun BugHunterScreen() {
                 backupStatus = "Backup saved. Only redacted findings, evidence, reports, drafts, and assessment history are included."
             } catch (error: Exception) {
                 backupStatus = "Backup failed: " + (error.message ?: "unknown error")
+            }
+        }
+    }
+    val exportReportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                val encodedPath = java.net.URLEncoder.encode(exportPath, "UTF-8")
+                val encodedFormat = java.net.URLEncoder.encode(exportFormat, "UTF-8")
+                val bytes = withContext(Dispatchers.IO) {
+                    apiDownload("/reports/export?path=" + encodedPath + "&format=" + encodedFormat, token)
+                }
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: throw IllegalStateException("Could not open export destination")
+                }
+                exportStatus = "Report exported as " + exportFormat.uppercase() + "."
+            } catch (error: Exception) {
+                exportStatus = "Report export failed: " + (error.message ?: "unknown error")
             }
         }
     }
@@ -1331,10 +1354,23 @@ private fun BugHunterScreen() {
                 text = {
                     Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
                         Text(openedFileContent, style = MaterialTheme.typography.bodySmall)
+                        if (exportStatus.isNotBlank()) Text(exportStatus, style = MaterialTheme.typography.bodySmall)
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { openedFileTitle = null; openedFileContent = "" }) { Text("Close") }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (openedFileTitle?.let { it.startsWith("reports/") || it.startsWith("drafts/") } == true) {
+                            listOf("markdown", "html", "json", "pdf").forEach { format ->
+                                TextButton(onClick = {
+                                    exportPath = openedFileTitle ?: ""
+                                    exportFormat = format
+                                    val stem = (openedFileTitle ?: "report").substringAfterLast("/").substringBeforeLast(".")
+                                    exportReportLauncher.launch(stem + "." + if (format == "markdown") "md" else format)
+                                }, enabled = connected && !busy) { Text(format.uppercase()) }
+                            }
+                        }
+                        TextButton(onClick = { openedFileTitle = null; openedFileContent = ""; exportStatus = "" }) { Text("Close") }
+                    }
                 }
             )
         }
