@@ -184,6 +184,40 @@ class LocalApiTests(unittest.TestCase):
         self.assertEqual(snapshot["audit_candidates"][0]["trace"], "input -> exec")
         self.assertEqual(snapshot["verification_status_counts"], {"NOT_TESTED": 1})
 
+    def test_workspace_file_preview_is_bounded_redacted_and_rejects_traversal(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            reports = root / "reports"
+            reports.mkdir()
+            (reports / "draft.md").write_text(
+                "Draft\\nAuthorization: Bearer abcdefghijklmnop\\nuser@example.test",
+                encoding="utf-8",
+            )
+            body = json.dumps({"path": "reports/draft.md"}).encode("utf-8")
+            req = Request(
+                self.base + "/workspace/file", data=body, method="POST",
+                headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
+            )
+            with patch("cbh.api.Path.cwd", return_value=root):
+                with urlopen(req, timeout=3) as response:
+                    payload = json.loads(response.read().decode("utf-8"))
+                self.assertEqual(payload["path"], "reports/draft.md")
+                self.assertIn("[REDACTED]", payload["content"])
+                self.assertNotIn("abcdefghijklmnop", payload["content"])
+                self.assertNotIn("user@example.test", payload["content"])
+                bad = json.dumps({"path": "../outside.txt"}).encode("utf-8")
+                bad_req = Request(
+                    self.base + "/workspace/file", data=bad, method="POST",
+                    headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
+                )
+                with self.assertRaises(HTTPError) as caught:
+                    urlopen(bad_req, timeout=3)
+                self.assertEqual(caught.exception.code, 400)
+
     def test_global_emergency_stop_endpoint_blocks_until_reset(self):
         import os
         import tempfile

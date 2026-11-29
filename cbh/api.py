@@ -386,6 +386,38 @@ def _workspace_snapshot():
 
 
 
+def _read_workspace_file(relative_path):
+    """Read a bounded, redacted artifact from explicitly allowed workspace folders."""
+    if not isinstance(relative_path, str) or not relative_path or len(relative_path) > 512:
+        raise ValueError("path must be a non-empty relative workspace path")
+    relative = Path(relative_path)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError("path must remain inside an allowed workspace folder")
+    allowed = {"findings", "evidence", "reports", "drafts", ".bughunter-assessments"}
+    if not relative.parts or relative.parts[0] not in allowed:
+        raise ValueError("only findings, evidence, reports, drafts, and assessment artifacts can be opened")
+    root = Path.cwd().resolve()
+    candidate = root / relative
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError("symbolic links are not allowed")
+    resolved = candidate.resolve()
+    if root not in resolved.parents or not resolved.is_file():
+        raise ValueError("workspace file was not found")
+    if resolved.stat().st_size > 256 * 1024:
+        raise ValueError("file exceeds the 256 KiB preview limit")
+    try:
+        content = resolved.read_text(encoding="utf-8")
+    except UnicodeError:
+        raise ValueError("only UTF-8 text artifacts can be previewed")
+    from cbh.reporting import redact_sensitive_text
+    redacted, count = redact_sensitive_text(content)
+    return {"path": relative.as_posix(), "content": redacted, "redactions": count,
+            "size": resolved.stat().st_size}
+
+
 def _opportunity_details(rows):
     """Attach published scope metadata from the local bounty-targets-data cache."""
     from cbh import scope_import as si
@@ -554,6 +586,18 @@ def make_handler(token: str):
                     self._send(200, clear_emergency_stop())
                 except (ValueError, OSError) as exc:
                     self._send(400, {"error": str(exc)[:200]})
+                return
+            if route == "/workspace/file":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length < 1 or length > 2048:
+                        raise ValueError("invalid request size")
+                    data = json.loads(self.rfile.read(length).decode("utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError("JSON body must be an object")
+                    self._send(200, _read_workspace_file(data.get("path")))
+                except (ValueError, TypeError, UnicodeError, json.JSONDecodeError, OSError) as exc:
+                    self._send(400, {"error": str(exc)[:240]})
                 return
             if route == "/assessment/start":
                 try:

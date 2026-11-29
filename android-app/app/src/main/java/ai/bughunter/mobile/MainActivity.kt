@@ -238,9 +238,11 @@ private fun BugHunterScreen() {
     var auditCandidates by remember { mutableStateOf(listOf<AuditFinding>()) }
     var localAssessmentFindings by remember { mutableStateOf(listOf<LocalAssessmentFinding>()) }
     var assessmentHistory by remember { mutableStateOf(listOf<AssessmentHistoryItem>()) }
+    var openedFileTitle by remember { mutableStateOf<String?>(null) }
+    var openedFileContent by remember { mutableStateOf("") }
     var showAllLocalFindings by remember { mutableStateOf(false) }
     var findingSearchQuery by rememberSaveable { mutableStateOf("") }
-    val sections = listOf("Dashboard", "Programs", "Workspace", "Findings", "Verification", "Finance")
+    val sections = listOf("Dashboard", "Programs", "Workspace", "Findings", "Verification", "Finance", "Settings")
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(connected, token) {
@@ -309,6 +311,22 @@ private fun BugHunterScreen() {
                 } catch (_: Exception) {
                     // Keep the last successful snapshot visible during a temporary API interruption.
                 }
+            }
+        }
+    }
+
+    fun openWorkspaceFile(path: String) {
+        scope.launch {
+            try {
+                val payload = withContext(Dispatchers.IO) {
+                    apiPost("/workspace/file", token, JSONObject().put("path", path).toString())
+                }
+                val result = JSONObject(payload)
+                openedFileTitle = result.optString("path")
+                openedFileContent = result.optString("content") +
+                    if (result.optInt("redactions") > 0) "\\n\\n[Security] " + result.optInt("redactions") + " sensitive value(s) redacted." else ""
+            } catch (error: Exception) {
+                status = "Could not open artifact: " + (error.message ?: "unknown error")
             }
         }
     }
@@ -979,15 +997,23 @@ private fun BugHunterScreen() {
                 }
                 item { Text("WORKSPACE FILES", style = MaterialTheme.typography.titleMedium) }
                 if (findings.isEmpty()) item { Text("No additional files in findings/.") }
-                else items(findings) { Text(it.path + " · " + it.size + " bytes") }
+                else items(findings) { file ->
+                    TextButton(onClick = { openWorkspaceFile(file.path) }) { Text(file.path + " · " + file.size + " bytes") }
+                }
 
                 item { Text("EVIDENCE", style = MaterialTheme.typography.titleMedium) }
                 if (evidence.isEmpty()) item { Text("No evidence files in evidence/.") }
-                else items(evidence) { Text(it.path + " · " + it.size + " bytes") }
+                else items(evidence) { file ->
+                    TextButton(onClick = { openWorkspaceFile(file.path) }) { Text(file.path + " · " + file.size + " bytes") }
+                }
 
                 item { Text("REPORT DRAFTS", style = MaterialTheme.typography.titleMedium) }
                 if (reports.isEmpty()) item { Text("No files in reports/ or drafts/.") }
-                else items(reports) { Text(it.path + " · " + it.size + " bytes") }
+                else items(reports) { file ->
+                    TextButton(onClick = { openWorkspaceFile(file.path) }, enabled = !file.path.startsWith("/")) {
+                        Text(file.path + " · " + file.size + " bytes")
+                    }
+                }
 
                 }
                 if (activeSection == "Workspace") {
@@ -1114,6 +1140,45 @@ private fun BugHunterScreen() {
                     }
                 }
                 }
+                if (activeSection == "Settings") {
+                    item {
+                        Card {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("CONNECTION SECURITY", style = MaterialTheme.typography.titleMedium)
+                                Text(if (connected) "Connected to 127.0.0.1:8765" else "Disconnected")
+                                Text("The API token is encrypted with Android Keystore AES-GCM. It is never included in workspace exports or previews.",
+                                    style = MaterialTheme.typography.bodySmall)
+                                Text("Reconnect by starting the local API in Termux, then use Refresh on the Dashboard.",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    item {
+                        Card {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("SAFETY CONTROLS", style = MaterialTheme.typography.titleMedium)
+                                Text(emergencyStopStatus, style = MaterialTheme.typography.bodySmall)
+                                Text("Live target testing and automatic report submission remain disabled. Emergency Stop blocks supported network workflows.",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    item {
+                        Card {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("INTEGRATIONS & RECOVERY", style = MaterialTheme.typography.titleMedium)
+                                Text("Telegram: " + if (telegramConfigured) "configured in Termux" else "not configured")
+                                Text("Assessment history, findings, evidence, and report drafts are stored in the project workspace. Copy the project folder to a secure backup location while the engine is stopped.",
+                                    style = MaterialTheme.typography.bodySmall)
+                                Text("Do not include API tokens, Telegram credentials, or unencrypted authorization evidence in shared backups.",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                    item {
+                        OutlinedButton(onClick = { refresh() }, enabled = !busy) { Text("Refresh connection and diagnostics") }
+                    }
+                }
                 if (activeSection == "Verification") {
                     item {
                         Card {
@@ -1163,6 +1228,20 @@ private fun BugHunterScreen() {
                 }
                 }
             }
+        if (openedFileTitle != null) {
+            AlertDialog(
+                onDismissRequest = { openedFileTitle = null; openedFileContent = "" },
+                title = { Text(openedFileTitle ?: "Workspace artifact") },
+                text = {
+                    Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                        Text(openedFileContent, style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { openedFileTitle = null; openedFileContent = "" }) { Text("Close") }
+                }
+            )
+        }
         selectedOpportunity?.let { selected ->
             AlertDialog(
                 onDismissRequest = { selectedOpportunity = null },
