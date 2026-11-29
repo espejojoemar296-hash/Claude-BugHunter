@@ -46,6 +46,11 @@ private data class LocalAssessmentFinding(
     val verificationStatus: String, val verificationNote: String
 )
 private data class ApprovedTarget(val file: String, val target: String, val scopeFile: String, val scopePreview: String, val authorizationStatus: String)
+private data class AssessmentHistoryItem(
+    val id: String, val status: String, val phase: String,
+    val createdAt: Long, val finishedAt: Long, val report: String,
+    val stopReason: String, val error: String
+)
 
 
 private fun parseLocalAssessmentFindings(job: JSONObject): List<LocalAssessmentFinding> {
@@ -59,6 +64,20 @@ private fun parseLocalAssessmentFindings(job: JSONObject): List<LocalAssessmentF
             item.optString("status", "CANDIDATE_NOT_CONFIRMED"),
             item.optString("snippet"), item.optString("guidance"), item.optString("trace"),
             item.optString("verification_status", "UNVERIFIED"), item.optString("verification_note")
+        ))
+    }
+    return result
+}
+
+private fun parseAssessmentHistory(payload: String): List<AssessmentHistoryItem> {
+    val array = JSONObject(payload).optJSONArray("assessments") ?: return emptyList()
+    val result = mutableListOf<AssessmentHistoryItem>()
+    for (i in 0 until minOf(array.length(), 50)) {
+        val item = array.optJSONObject(i) ?: continue
+        result.add(AssessmentHistoryItem(
+            item.optString("id"), item.optString("status"), item.optString("phase"),
+            item.optLong("created_at"), item.optLong("finished_at"),
+            item.optString("report"), item.optString("stop_reason"), item.optString("error")
         ))
     }
     return result
@@ -218,6 +237,7 @@ private fun BugHunterScreen() {
     var verificationSummary by remember { mutableStateOf("No verification workspaces found.") }
     var auditCandidates by remember { mutableStateOf(listOf<AuditFinding>()) }
     var localAssessmentFindings by remember { mutableStateOf(listOf<LocalAssessmentFinding>()) }
+    var assessmentHistory by remember { mutableStateOf(listOf<AssessmentHistoryItem>()) }
     var showAllLocalFindings by remember { mutableStateOf(false) }
     var findingSearchQuery by rememberSaveable { mutableStateOf("") }
     val sections = listOf("Dashboard", "Programs", "Workspace", "Findings", "Verification", "Finance")
@@ -314,10 +334,11 @@ private fun BugHunterScreen() {
                         apiCall("/workspace", token),
                         apiCall("/engagement/status", token),
                         apiCall("/opportunities/status", token),
-                        apiCall("/assessment/status", token)
+                        apiCall("/assessment/status", token),
+                        apiCall("/assessment/history", token)
                     )
                 }
-                val list = JSONObject(payload[1]).getJSONArray("opportunities")
+                val list = JSONObject(payload[0]).getJSONArray("opportunities")
                 val parsed = mutableListOf<Opportunity>()
                 for (i in 0 until list.length()) {
                     val item = list.getJSONObject(i)
@@ -328,7 +349,7 @@ private fun BugHunterScreen() {
                         formatOpportunityDetails(item)
                     ))
                 }
-                val ledgerJson = JSONObject(payload[2])
+                val ledgerJson = JSONObject(payload[1])
                 val summary = ledgerJson.getJSONArray("summary")
                 val lines = mutableListOf<LedgerLine>()
                 for (i in 0 until summary.length()) {
@@ -338,7 +359,7 @@ private fun BugHunterScreen() {
                         item.optString("total")
                     ))
                 }
-                val workspace = JSONObject(payload[3])
+                val workspace = JSONObject(payload[2])
                 val scope = workspace.getJSONObject("scope")
                 scopePreview = if (scope.optBoolean("exists")) {
                     scope.optString("preview")
@@ -355,8 +376,9 @@ private fun BugHunterScreen() {
                         item.optString("authorization_status", "missing")
                     ))
                 }
-                val latestAssessment = JSONObject(payload[6])
+                val latestAssessment = JSONObject(payload[5])
                 localAssessmentFindings = parseLocalAssessmentFindings(latestAssessment)
+                assessmentHistory = parseAssessmentHistory(payload[6])
                 assessmentRunning = latestAssessment.optString("status") in listOf("queued", "running")
                 assessmentStatus = when (latestAssessment.optString("status")) {
                     "queued" -> "Assessment queued…"
@@ -366,7 +388,7 @@ private fun BugHunterScreen() {
                     "failed" -> "Failed: " + latestAssessment.optString("error")
                     else -> assessmentStatus
                 }
-                val discovery = JSONObject(payload[5])
+                val discovery = JSONObject(payload[4])
                 discoveryStatus = when (discovery.optString("status")) {
                     "running" -> "Discovery is running…"
                     "completed" -> discoveryJobSummary(discovery)
@@ -421,7 +443,7 @@ private fun BugHunterScreen() {
 
                 approvals = targetList
                 telegramConfigured = workspace.optBoolean("telegram_configured")
-                val job = JSONObject(payload[4])
+                val job = JSONObject(payload[3])
                 engagementStatus = when (job.optString("status")) {
                     "running" -> "Running: " + job.optString("config")
                     "completed" -> {
@@ -1109,6 +1131,26 @@ private fun BugHunterScreen() {
                                 Text("NOT_TESTED means no verification has been performed. Static-analysis candidates are leads, not confirmed vulnerabilities.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                    item {
+                        Text("RECENT ASSESSMENT HISTORY", style = MaterialTheme.typography.titleMedium)
+                        Text("Completed and interrupted local runs are retained in the workspace.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (assessmentHistory.isEmpty()) {
+                        item { Text("No saved assessment history yet.") }
+                    } else {
+                        items(assessmentHistory) { entry ->
+                            Card {
+                                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(entry.status.uppercase() + " · " + entry.phase, style = MaterialTheme.typography.titleSmall)
+                                    Text("Run: " + entry.id.take(12) + " · Created: " + entry.createdAt)
+                                    if (entry.finishedAt > 0) Text("Finished: " + entry.finishedAt)
+                                    if (entry.report.isNotBlank()) Text("Report: " + entry.report, style = MaterialTheme.typography.bodySmall)
+                                    if (entry.stopReason.isNotBlank()) Text(entry.stopReason, style = MaterialTheme.typography.bodySmall)
+                                    if (entry.error.isNotBlank()) Text(entry.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
                     }
