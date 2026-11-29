@@ -34,6 +34,9 @@ jobs:
       - name: Run Android unit tests
         working-directory: android-app
         run: gradle testDebugUnitTest
+      - name: Run Android lint
+        working-directory: android-app
+        run: gradle lintDebug
       - name: Build debug APK
         working-directory: android-app
         run: gradle assembleDebug
