@@ -343,6 +343,8 @@ def _verify_authorization(
     still match, and the program/policy evidence must be current.
     """
     path = Path(evidence_file).expanduser()
+    if path.parent.is_symlink() or not path.parent.is_dir():
+        raise AuthorizationError("authorization vault directory is missing or unsafe")
     if path.is_symlink() or not path.is_file():
         raise AuthorizationError("authorization evidence is missing or unsafe")
     if path.stat().st_size > MAX_EVIDENCE_BYTES:
