@@ -41,7 +41,8 @@ private data class AuditFinding(
 )
 private data class LocalAssessmentFinding(
     val path: String, val line: Int, val category: String, val priority: String,
-    val risk: Int, val status: String, val snippet: String, val guidance: String, val trace: String
+    val risk: Int, val status: String, val snippet: String, val guidance: String, val trace: String,
+    val verificationStatus: String, val verificationNote: String
 )
 private data class ApprovedTarget(val file: String, val target: String, val scopeFile: String, val scopePreview: String, val authorizationStatus: String)
 
@@ -55,7 +56,8 @@ private fun parseLocalAssessmentFindings(job: JSONObject): List<LocalAssessmentF
             item.optString("path"), item.optInt("line"), item.optString("category"),
             item.optString("priority", "UNRANKED"), item.optInt("risk_score"),
             item.optString("status", "CANDIDATE_NOT_CONFIRMED"),
-            item.optString("snippet"), item.optString("guidance"), item.optString("trace")
+            item.optString("snippet"), item.optString("guidance"), item.optString("trace"),
+            item.optString("verification_status", "UNVERIFIED"), item.optString("verification_note")
         ))
     }
     return result
@@ -868,7 +870,7 @@ private fun BugHunterScreen() {
                 val findingQuery = findingSearchQuery.trim()
                 val filteredLocalFindings = localAssessmentFindings.filter { finding ->
                     findingQuery.isBlank() ||
-                        listOf(finding.category, finding.path, finding.priority, finding.status, finding.snippet, finding.guidance, finding.trace, finding.line.toString(), finding.risk.toString())
+                        listOf(finding.category, finding.path, finding.priority, finding.status, finding.snippet, finding.guidance, finding.trace, finding.verificationStatus, finding.verificationNote, finding.line.toString(), finding.risk.toString())
                             .any { it.contains(findingQuery, ignoreCase = true) }
                 }
                 val filteredAuditCandidates = auditCandidates.filter { finding ->
@@ -920,6 +922,10 @@ private fun BugHunterScreen() {
                                 Text(finding.priority + " · Review score " + finding.risk + " · " + finding.status,
                                     style = MaterialTheme.typography.bodySmall)
                                 if (finding.snippet.isNotBlank()) Text(finding.snippet, style = MaterialTheme.typography.bodySmall)
+                                Text("Safe verification: " + finding.verificationStatus,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (finding.verificationStatus == "STATICALLY_REPRODUCED" || finding.verificationStatus == "SOURCE_LINE_PRESENT") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                                if (finding.verificationNote.isNotBlank()) Text(finding.verificationNote, style = MaterialTheme.typography.bodySmall)
                                 if (finding.trace.isNotBlank()) Text("Data flow: " + finding.trace, style = MaterialTheme.typography.bodySmall)
                                 if (finding.guidance.isNotBlank()) Text(finding.guidance, style = MaterialTheme.typography.bodySmall)
                             }

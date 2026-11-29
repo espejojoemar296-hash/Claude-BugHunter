@@ -181,6 +181,13 @@ def _worker(root, state):
         _persist(root, state)
         _publish(state)
         result = _scan(root, state["id"])
+        state.update(phase="safe_verification")
+        _persist(root, state)
+        _publish(state)
+        from cbh.verification import verify_local_findings
+        state["verification_summary"] = verify_local_findings(
+            root, result["findings"], stop_event=_STOP
+        )
         state["summary"] = {k: v for k, v in result.items() if k != "findings"}
         state["findings"] = result["findings"]
         _publish(state)
@@ -203,10 +210,10 @@ def _worker(root, state):
         priority_counts = {}
         for item in result["findings"]:
             priority_counts[item["priority"]] = priority_counts.get(item["priority"], 0) + 1
-        lines = ["# BugHunterAI Local Assessment Draft", "", "> Draft only. Heuristic candidates are not confirmed vulnerabilities.", "> Priority scores rank manual review effort; they do not establish exploitability.", "> Local-only run: no target was contacted and no target code was executed.", "", "## Summary", "", "- Files scanned: " + str(result["files_scanned"]), "- Files skipped: " + str(result["files_skipped"]), "- Candidate findings: " + str(len(result["findings"])), "- Priority counts: " + json.dumps(priority_counts, sort_keys=True), "- Network requests: 0", "", "## Findings", ""]
+        lines = ["# BugHunterAI Local Assessment Draft", "", "> Draft only. Heuristic candidates are not confirmed vulnerabilities.", "> Priority scores rank manual review effort; they do not establish exploitability.", "> Local-only run: no target was contacted and no target code was executed.", "", "## Summary", "", "- Files scanned: " + str(result["files_scanned"]), "- Files skipped: " + str(result["files_skipped"]), "- Candidate findings: " + str(len(result["findings"])), "- Priority counts: " + json.dumps(priority_counts, sort_keys=True), "- Safe verification: " + json.dumps(state.get("verification_summary", {}), sort_keys=True), "- Network requests: 0", "", "## Findings", ""]
         if not result["findings"]: lines.append("No candidate patterns detected by enabled checks.")
         for item in result["findings"]:
-            lines.extend(["### " + item["category"], "", "- Location: " + item["path"] + ":" + str(item["line"]), "- Review priority: " + item["priority"] + " (score " + str(item["risk_score"]) + ")", "- Confidence: heuristic only", "- Status: " + item["status"], "- Evidence: " + item["snippet"], "- Data-flow trace: " + item.get("trace", "not available"), "- Review: " + item["guidance"], ""])
+            lines.extend(["### " + item["category"], "", "- Location: " + item["path"] + ":" + str(item["line"]), "- Review priority: " + item["priority"] + " (score " + str(item["risk_score"]) + ")", "- Confidence: " + item.get("confidence", "heuristic_only"), "- Status: " + item["status"], "- Safe verification: " + item.get("verification_status", "UNVERIFIED") + " — " + item.get("verification_note", "not run"), "- Evidence: " + item["snippet"], "- Data-flow trace: " + item.get("trace", "not available"), "- Review: " + item["guidance"], ""])
         lines.extend(["## Offline impact simulation", ""])
         if not state["simulation"]["paths"]: lines.append("No synthetic impact paths generated from these candidates.")
         for item in state["simulation"]["paths"]:
@@ -259,6 +266,6 @@ def history(root_path=None, limit=20):
         for path in paths[:max(1, min(int(limit), 100))]:
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
-                output.append({k: data.get(k) for k in ("id", "status", "phase", "created_at", "finished_at", "summary", "report", "stop_reason", "error")})
+                output.append({k: data.get(k) for k in ("id", "status", "phase", "created_at", "finished_at", "summary", "verification_summary", "report", "stop_reason", "error")})
             except (OSError, ValueError): pass
     return output

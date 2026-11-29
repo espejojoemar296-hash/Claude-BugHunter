@@ -63,3 +63,8 @@ This evidence workflow is a technical control, not legal advice or a guarantee o
 ## Behavioral verification boundary
 
 The live AI hunt/validation mode is disabled until a separately hardened sandbox is implemented and verified. It must provide explicit asset scope, synthetic data, controlled egress, resource limits, logging, and a reliable kill switch. The current automatic verification path is local static analysis and synthetic reasoning only; it does not execute target code or replay target requests. Offline mock runs remain available.
+
+
+## Automatic local verification
+
+Every local assessment runs a bounded verification pass after scanning. It checks that finding paths and source lines still exist, re-runs Python AST source-to-sink analysis for AST candidates, and runs a synthetic detector fixture suite. This pass is offline: zero network requests and no target code execution. A result of STATICALLY_REPRODUCED means the detector reproduces the source pattern, not that the vulnerability is exploitable or confirmed. Non-Python and heuristic-only findings remain candidates for human review.
