@@ -238,6 +238,21 @@ class LocalApiTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _restore_workspace_backup(payload.getvalue())
 
+    def test_workspace_restore_bounds_manifest_decompression(self):
+        import io
+        import zipfile
+        from cbh.api import _restore_workspace_backup
+
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr(
+                "BUGHUNTER_BACKUP_MANIFEST.json",
+                b" " * 2_000_001 + b'{"schema_version":1,"files":[]}',
+            )
+        self.assertLess(len(payload.getvalue()), 20_000_000)
+        with self.assertRaisesRegex(ValueError, "manifest exceeds"):
+            _restore_workspace_backup(payload.getvalue())
+
     def test_workspace_restore_preflights_all_parent_conflicts_before_writing(self):
         import hashlib
         import tempfile
