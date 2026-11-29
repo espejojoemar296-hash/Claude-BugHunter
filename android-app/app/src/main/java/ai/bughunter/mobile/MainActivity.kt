@@ -1,6 +1,8 @@
 package ai.bughunter.mobile
 
 import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -184,6 +186,41 @@ private fun apiPost(path: String, token: String, body: String): String {
     }
 }
 
+private fun apiDownload(path: String, token: String): ByteArray {
+    val connection = URL("http://127.0.0.1:8765" + path).openConnection() as HttpURLConnection
+    connection.requestMethod = "GET"
+    connection.connectTimeout = 5000
+    connection.readTimeout = 30000
+    connection.setRequestProperty("Authorization", "Bearer " + token)
+    return try {
+        val code = connection.responseCode
+        if (code !in 200..299) throw IllegalStateException("Backup API returned HTTP " + code)
+        connection.inputStream.use { it.readBytes() }
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private fun apiUpload(path: String, token: String, bytes: ByteArray): String {
+    val connection = URL("http://127.0.0.1:8765" + path).openConnection() as HttpURLConnection
+    connection.requestMethod = "POST"
+    connection.connectTimeout = 5000
+    connection.readTimeout = 30000
+    connection.doOutput = true
+    connection.setRequestProperty("Authorization", "Bearer " + token)
+    connection.setRequestProperty("Content-Type", "application/zip")
+    return try {
+        connection.outputStream.use { it.write(bytes) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val body = stream.bufferedReader().use { it.readText() }
+        if (code !in 200..299) throw IllegalStateException("Restore API returned HTTP " + code + ": " + body)
+        body
+    } finally {
+        connection.disconnect()
+    }
+}
+
 private fun workspaceFiles(json: JSONObject, key: String): List<WorkspaceFile> {
     val array = json.getJSONArray(key)
     val result = mutableListOf<WorkspaceFile>()
@@ -240,10 +277,46 @@ private fun BugHunterScreen() {
     var assessmentHistory by remember { mutableStateOf(listOf<AssessmentHistoryItem>()) }
     var openedFileTitle by remember { mutableStateOf<String?>(null) }
     var openedFileContent by remember { mutableStateOf("") }
+    var backupStatus by remember { mutableStateOf("No backup or restore operation yet.") }
     var showAllLocalFindings by remember { mutableStateOf(false) }
     var findingSearchQuery by rememberSaveable { mutableStateOf("") }
     val sections = listOf("Dashboard", "Programs", "Workspace", "Findings", "Verification", "Finance", "Settings")
     val scope = rememberCoroutineScope()
+    val createBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) { apiDownload("/workspace/backup", token) }
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: throw IllegalStateException("Could not open backup destination")
+                }
+                backupStatus = "Backup saved. Only redacted findings, evidence, reports, drafts, and assessment history are included."
+            } catch (error: Exception) {
+                backupStatus = "Backup failed: " + (error.message ?: "unknown error")
+            }
+        }
+    }
+    val restoreBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("Could not read selected backup")
+                }
+                if (bytes.size > 20_000_000) throw IllegalArgumentException("Backup exceeds the 20 MB limit")
+                val result = withContext(Dispatchers.IO) { apiUpload("/workspace/restore", token, bytes) }
+                val payload = JSONObject(result)
+                backupStatus = "Restored " + payload.optInt("restored_count") +
+                    " file(s); skipped " + payload.optInt("skipped_count") + " existing file(s). Refresh to reload workspace."
+            } catch (error: Exception) {
+                backupStatus = "Restore failed: " + (error.message ?: "unknown error")
+            }
+        }
+    }
 
     LaunchedEffect(connected, token) {
         if (connected && token.isNotBlank()) {
@@ -1168,9 +1241,18 @@ private fun BugHunterScreen() {
                             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("INTEGRATIONS & RECOVERY", style = MaterialTheme.typography.titleMedium)
                                 Text("Telegram: " + if (telegramConfigured) "configured in Termux" else "not configured")
-                                Text("Assessment history, findings, evidence, and report drafts are stored in the project workspace. Copy the project folder to a secure backup location while the engine is stopped.",
+                                Text("Export includes redacted findings, evidence, reports, drafts, and assessment history. API tokens, Telegram credentials, and authorization vault records are deliberately excluded.",
                                     style = MaterialTheme.typography.bodySmall)
-                                Text("Do not include API tokens, Telegram credentials, or unencrypted authorization evidence in shared backups.",
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { createBackupLauncher.launch("BugHunterAI-backup.zip") }, enabled = connected && !busy) {
+                                        Text("Export Backup")
+                                    }
+                                    OutlinedButton(onClick = { restoreBackupLauncher.launch(arrayOf("application/zip")) }, enabled = connected && !busy) {
+                                        Text("Restore Backup")
+                                    }
+                                }
+                                Text(backupStatus, style = MaterialTheme.typography.bodySmall)
+                                Text("Restore never overwrites existing files. Conflicting files are skipped; refresh the workspace after restore.",
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             }
                         }

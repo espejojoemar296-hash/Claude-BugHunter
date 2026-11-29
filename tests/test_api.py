@@ -184,6 +184,42 @@ class LocalApiTests(unittest.TestCase):
         self.assertEqual(snapshot["audit_candidates"][0]["trace"], "input -> exec")
         self.assertEqual(snapshot["verification_status_counts"], {"NOT_TESTED": 1})
 
+    def test_workspace_backup_round_trip_and_integrity_validation(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from cbh.api import _workspace_backup_bytes, _restore_workspace_backup
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "reports").mkdir()
+            (root / "reports" / "draft.md").write_text(
+                "Draft\\npassword=supersecretvalue", encoding="utf-8"
+            )
+            with patch("cbh.api.Path.cwd", return_value=root):
+                backup = _workspace_backup_bytes()
+                (root / "reports" / "draft.md").unlink()
+                result = _restore_workspace_backup(backup)
+                self.assertEqual(result["restored_count"], 1)
+                restored = (root / "reports" / "draft.md").read_text(encoding="utf-8")
+                self.assertIn("[REDACTED]", restored)
+                self.assertNotIn("supersecretvalue", restored)
+                again = _restore_workspace_backup(backup)
+                self.assertEqual(again["restored_count"], 0)
+                self.assertEqual(again["skipped_count"], 1)
+
+    def test_workspace_restore_rejects_path_traversal_and_corrupt_manifest(self):
+        import io
+        import zipfile
+        from cbh.api import _restore_workspace_backup
+
+        payload = io.BytesIO()
+        with zipfile.ZipFile(payload, "w") as archive:
+            archive.writestr("../outside.txt", b"nope")
+            archive.writestr("BUGHUNTER_BACKUP_MANIFEST.json", b'{"files": []}')
+        with self.assertRaises(ValueError):
+            _restore_workspace_backup(payload.getvalue())
+
     def test_workspace_file_preview_is_bounded_redacted_and_rejects_traversal(self):
         import tempfile
         from pathlib import Path

@@ -386,6 +386,139 @@ def _workspace_snapshot():
 
 
 
+def _workspace_backup_bytes():
+    """Create a bounded, redacted backup of user-authored workspace artifacts only."""
+    import hashlib
+    import io
+    import zipfile
+
+    root = Path.cwd().resolve()
+    allowed = ("findings", "evidence", "reports", "drafts", ".bughunter-assessments")
+    output = io.BytesIO()
+    manifest = {"schema_version": 1, "created_at": int(time.time()), "files": []}
+    total = 0
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for folder in allowed:
+            base = root / folder
+            if not base.is_dir() or base.is_symlink():
+                continue
+            for current, dirs, files in os.walk(base, followlinks=False):
+                dirs[:] = [name for name in dirs if not (Path(current) / name).is_symlink()]
+                for name in files:
+                    path = Path(current) / name
+                    if path.is_symlink() or not path.is_file():
+                        continue
+                    try:
+                        raw_size = path.stat().st_size
+                        if raw_size > 1_500_000 or total + raw_size > 20_000_000:
+                            continue
+                        text_value = path.read_text(encoding="utf-8")
+                        from cbh.reporting import redact_sensitive_text
+                        safe_text, redactions = redact_sensitive_text(text_value)
+                        data = safe_text.encode("utf-8")
+                        if total + len(data) > 20_000_000:
+                            continue
+                        relative = path.relative_to(root).as_posix()
+                        archive.writestr(relative, data)
+                        manifest["files"].append({
+                            "path": relative,
+                            "sha256": hashlib.sha256(data).hexdigest(),
+                            "size": len(data),
+                            "redactions": redactions,
+                        })
+                        total += len(data)
+                        if len(manifest["files"]) >= 2000:
+                            break
+                    except (OSError, UnicodeError):
+                        continue
+                if len(manifest["files"]) >= 2000:
+                    break
+            if len(manifest["files"]) >= 2000:
+                break
+        archive.writestr("BUGHUNTER_BACKUP_MANIFEST.json",
+                         json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
+    return output.getvalue()
+
+
+def _restore_workspace_backup(payload):
+    """Validate a backup completely, then restore without overwriting existing files."""
+    import hashlib
+    import io
+    import stat
+    import zipfile
+
+    if not isinstance(payload, (bytes, bytearray)) or not payload or len(payload) > 20_000_000:
+        raise ValueError("backup archive must be between 1 byte and 20 MB")
+    allowed = {"findings", "evidence", "reports", "drafts", ".bughunter-assessments"}
+    root = Path.cwd().resolve()
+    staged = {}
+    total = 0
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload), "r") as archive:
+            members = archive.infolist()
+            if len(members) > 2001:
+                raise ValueError("backup contains too many entries")
+            for member in members:
+                name = member.filename
+                if name == "BUGHUNTER_BACKUP_MANIFEST.json":
+                    continue
+                relative = Path(name)
+                if (relative.is_absolute() or not relative.parts or ".." in relative.parts
+                        or relative.parts[0] not in allowed or member.is_dir()):
+                    raise ValueError("backup contains a disallowed path")
+                mode = (member.external_attr >> 16) & 0xFFFF
+                if stat.S_ISLNK(mode):
+                    raise ValueError("symbolic links are not allowed in backups")
+                if name in staged or member.file_size > 1_500_000:
+                    raise ValueError("backup contains a duplicate or oversized file")
+                total += member.file_size
+                if total > 20_000_000:
+                    raise ValueError("backup expands beyond the 20 MB limit")
+                staged[name] = archive.read(member)
+            manifest_raw = archive.read("BUGHUNTER_BACKUP_MANIFEST.json")
+        manifest = json.loads(manifest_raw.decode("utf-8"))
+        declared = manifest.get("files") if isinstance(manifest, dict) else None
+        if not isinstance(declared, list) or len(declared) != len(staged):
+            raise ValueError("backup manifest does not match its contents")
+        for item in declared:
+            if not isinstance(item, dict):
+                raise ValueError("invalid backup manifest entry")
+            name = item.get("path")
+            data = staged.get(name)
+            if data is None or item.get("size") != len(data):
+                raise ValueError("backup file size or path does not match its manifest")
+            if item.get("sha256") != hashlib.sha256(data).hexdigest():
+                raise ValueError("backup integrity check failed")
+        restored, skipped = [], []
+        for name, data in staged.items():
+            relative = Path(name)
+            destination = root / relative
+            current = root
+            for part in relative.parts:
+                current = current / part
+                if current.is_symlink():
+                    raise ValueError("workspace contains a symbolic link at a restore path")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if destination.exists():
+                skipped.append(name)
+                continue
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            try:
+                fd = os.open(destination, flags, 0o600)
+            except FileExistsError:
+                skipped.append(name)
+                continue
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            restored.append(name)
+        return {"restored": restored, "skipped_existing": skipped,
+                "restored_count": len(restored), "skipped_count": len(skipped)}
+    except (zipfile.BadZipFile, KeyError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("backup archive is invalid or corrupted") from exc
+
+
 def _read_workspace_file(relative_path):
     """Read a bounded, redacted artifact from explicitly allowed workspace folders."""
     if not isinstance(relative_path, str) or not relative_path or len(relative_path) > 512:
@@ -524,6 +657,19 @@ def make_handler(token: str):
             if not self._authorized():
                 return
             route = urlparse(self.path).path
+            if route == "/workspace/backup":
+                try:
+                    payload = _workspace_backup_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Disposition", 'attachment; filename="BugHunterAI-backup.zip"')
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(payload)
+                except (OSError, ValueError) as exc:
+                    self._send(500, {"error": str(exc)[:240]})
+                return
             if route == "/health":
                 self._send(200, {"ok": True, "service": "claude-bughunter", "api": 1})
             elif route == "/emergency/status":
@@ -586,6 +732,19 @@ def make_handler(token: str):
                     self._send(200, clear_emergency_stop())
                 except (ValueError, OSError) as exc:
                     self._send(400, {"error": str(exc)[:200]})
+                return
+            if route == "/workspace/restore":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length < 1 or length > 20_000_000:
+                        raise ValueError("backup upload must be between 1 byte and 20 MB")
+                    payload = self.rfile.read(length)
+                    if len(payload) != length:
+                        raise ValueError("backup upload was incomplete")
+                    result = _restore_workspace_backup(payload)
+                    self._send(200, result)
+                except (ValueError, TypeError, OSError) as exc:
+                    self._send(400, {"error": str(exc)[:240]})
                 return
             if route == "/workspace/file":
                 try:
