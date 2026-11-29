@@ -805,7 +805,7 @@ def make_handler(token: str):
             if route == "/assessment/stop":
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
-                    if length > 1024:
+                    if length < 0 or length > 1024:
                         raise ValueError("invalid request size")
                     if length:
                         self.rfile.read(length)

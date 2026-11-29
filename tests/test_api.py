@@ -97,6 +97,33 @@ class LocalApiTests(unittest.TestCase):
         self.assertEqual(result[0]["details"]["out_of_scope"], [])
         self.assertEqual(result[0]["details"]["conduct"], ["No denial of service"])
 
+    def test_assessment_stop_rejects_negative_content_length(self):
+        import socket
+        from unittest.mock import patch
+
+        with patch("cbh.api.assessment.stop") as stop:
+            connection = socket.create_connection(
+                ("127.0.0.1", self.server.server_port), timeout=3
+            )
+            connection.sendall(
+                b"POST /assessment/stop HTTP/1.1\r\n"
+                b"Host: localhost\r\n"
+                b"Authorization: Bearer test-secret\r\n"
+                b"Content-Length: -1\r\n"
+                b"Connection: close\r\n\r\n"
+            )
+            connection.shutdown(socket.SHUT_WR)
+            response = b""
+            while True:
+                chunk = connection.recv(4096)
+                if not chunk:
+                    break
+                response += chunk
+            connection.close()
+
+        self.assertIn(b"400 Bad Request", response)
+        stop.assert_not_called()
+
     def test_engagement_status_requires_token_and_is_available(self):
         status, payload = self.request("/engagement/status")
         self.assertEqual(status, 200)
