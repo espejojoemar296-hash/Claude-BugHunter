@@ -9,11 +9,11 @@ from typing import Any
 
 
 _PATTERNS = [
-    (re.compile(r"(?i)(authorization\\s*:\\s*bearer\\s+)[A-Za-z0-9._~+/=:-]+"), r"\\1[REDACTED]"),
-    (re.compile(r"(?i)((?:password|token|secret|api[_-]?key)\\s*[:=]\\s*['\"]?)[^'\\"\\s,;]{8,}"), r"\\1[REDACTED]"),
+    (re.compile(r"(?i)(authorization\s*:\s*bearer\s+)[A-Za-z0-9._~+/=:-]+"), r"\1[REDACTED]"),
+    (re.compile(r"""(?i)((?:password|token|secret|api[_-]?key)\s*[:=]\s*['"]?)[^'"\s,;]{8,}"""), r"\1[REDACTED]"),
     (re.compile(r"AKIA[0-9A-Z]{16}"), "[REDACTED_AWS_KEY]"),
     (re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----.*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----", re.S), "[REDACTED_PRIVATE_KEY]"),
-    (re.compile(r"(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b"), "[REDACTED_EMAIL]"),
+    (re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"), "[REDACTED_EMAIL]"),
 ]
 
 
