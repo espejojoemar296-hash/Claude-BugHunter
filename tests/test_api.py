@@ -435,6 +435,50 @@ class LocalApiTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             serve(host="0.0.0.0", port=8765)
 
+    def test_workspace_snapshot_ignores_symlinked_scope_and_approved_targets(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from cbh.api import _workspace_snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            root.mkdir()
+            outside = Path(tmp) / "outside"
+            outside.mkdir()
+            secret_scope = outside / "scope.md"
+            secret_scope.write_text("private external scope", encoding="utf-8")
+            (root / "scope.md").symlink_to(secret_scope)
+            external_approved = outside / "approved"
+            external_approved.mkdir()
+            (external_approved / "secret.json").write_text(json.dumps({
+                "target": "private.example", "scope_file": "scope.md",
+            }), encoding="utf-8")
+            (root / "targets").symlink_to(outside, target_is_directory=True)
+            with patch("cbh.api.Path.cwd", return_value=root), patch("cbh.api.Path.home", return_value=root):
+                snapshot = _workspace_snapshot()
+
+        self.assertFalse(snapshot["scope"]["exists"])
+        self.assertEqual(snapshot["scope"]["preview"], "[scope file is a symbolic link]")
+        self.assertEqual(snapshot["approved_targets"], [])
+
+    def test_workspace_snapshot_ignores_symlinked_approved_config_files(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from cbh.api import _workspace_snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            approved = root / "targets" / "approved"
+            approved.mkdir(parents=True)
+            external = root / "external.json"
+            external.write_text(json.dumps({"target": "private.example"}), encoding="utf-8")
+            (approved / "linked.json").symlink_to(external)
+            with patch("cbh.api.Path.cwd", return_value=root), patch("cbh.api.Path.home", return_value=root):
+                snapshot = _workspace_snapshot()
+
+        self.assertEqual(snapshot["approved_targets"], [])
 
 if __name__ == "__main__":
     unittest.main()
