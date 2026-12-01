@@ -50,6 +50,52 @@ class LocalApiTests(unittest.TestCase):
         self.assertEqual(payload, expected)
         importer.assert_called_once_with("hackerone", "example")
 
+    def test_program_selection_import_is_visible_in_workspace_snapshot(self):
+        import tempfile
+        from pathlib import Path
+
+        record = {
+            "handle": "example",
+            "name": "Example Program",
+            "url": "https://hackerone.com/example",
+            "targets": {
+                "in_scope": [{
+                    "asset_identifier": "app.example.com",
+                    "asset_type": "URL",
+                    "eligible_for_bounty": True,
+                    "eligible_for_submission": True,
+                    "max_severity": "high",
+                }],
+                "out_of_scope": [{
+                    "asset_identifier": "legacy.example.com",
+                    "asset_type": "URL",
+                    "eligible_for_submission": False,
+                }],
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch("cbh.api.Path.cwd", return_value=root), patch(
+                "cbh.scope_import.load_platform", return_value=([record], "fixture")
+            ):
+                status, payload = self.post(
+                    "/program/select", {"platform": "hackerone", "handle": "example"}
+                )
+                self.assertEqual(status, 200, payload)
+                self.assertTrue(payload["selected"])
+                self.assertIn("app.example.com", payload["preview"])
+                self.assertTrue((root / "scope.md").is_file())
+
+                workspace_status, workspace = self.request("/workspace")
+                self.assertEqual(workspace_status, 200)
+                self.assertTrue(workspace["scope"]["exists"])
+                self.assertIn("app.example.com", workspace["scope"]["preview"])
+                self.assertIn("legacy.example.com", workspace["scope"]["preview"])
+                self.assertEqual(
+                    workspace["scope"]["preview"],
+                    (root / "scope.md").read_text(encoding="utf-8"),
+                )
+
     def test_health_requires_token(self):
         self.assertEqual(self.request("/health")[1]["service"], "claude-bughunter")
         req = Request(self.base + "/health")
