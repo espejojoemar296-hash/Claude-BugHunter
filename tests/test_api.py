@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
+from unittest.mock import patch
 
 from cbh.api import make_handler
 
@@ -26,6 +27,28 @@ class LocalApiTests(unittest.TestCase):
         req = Request(self.base + path, headers={"Authorization": "Bearer " + token})
         with urlopen(req, timeout=3) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
+
+    def post(self, path, payload, token="test-secret"):
+        body = json.dumps(payload).encode("utf-8")
+        req = Request(
+            self.base + path, data=body, method="POST",
+            headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        )
+        with urlopen(req, timeout=3) as response:
+            return response.status, json.loads(response.read().decode("utf-8"))
+
+    def test_select_program_imports_scope_via_authenticated_route(self):
+        expected = {
+            "selected": True, "program": "Example", "platform": "hackerone",
+            "handle": "example", "scope_file": "scope.md", "action": "created",
+            "summary": {"in_rules": 2, "out_rules": 1, "review": 0, "other": 0},
+            "preview": "# Scope — Example",
+        }
+        with patch("cbh.api._import_selected_program_scope", return_value=expected) as importer:
+            status, payload = self.post("/program/select", {"platform": "hackerone", "handle": "example"})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload, expected)
+        importer.assert_called_once_with("hackerone", "example")
 
     def test_health_requires_token(self):
         self.assertEqual(self.request("/health")[1]["service"], "claude-bughunter")
