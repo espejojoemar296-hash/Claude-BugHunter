@@ -171,7 +171,6 @@ private fun apiPost(path: String, token: String, body: String, readTimeoutMs: In
     connection.requestMethod = "POST"
     connection.connectTimeout = 3500
     connection.readTimeout = readTimeoutMs
-    connection.readTimeout = 5000
     connection.doOutput = true
     connection.setRequestProperty("Authorization", "Bearer " + token)
     connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
