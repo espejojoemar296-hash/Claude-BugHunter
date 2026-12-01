@@ -166,10 +166,11 @@ private fun apiCall(path: String, token: String): String {
     }
 }
 
-private fun apiPost(path: String, token: String, body: String): String {
+private fun apiPost(path: String, token: String, body: String, readTimeoutMs: Int = 5000): String {
     val connection = URL("http://127.0.0.1:8765" + path).openConnection() as HttpURLConnection
     connection.requestMethod = "POST"
     connection.connectTimeout = 3500
+    connection.readTimeout = readTimeoutMs
     connection.readTimeout = 5000
     connection.doOutput = true
     connection.setRequestProperty("Authorization", "Bearer " + token)
@@ -1403,7 +1404,7 @@ private fun BugHunterScreen() {
                                             .put("handle", selected.handle)
                                             .toString()
                                         val result = withContext(Dispatchers.IO) {
-                                            JSONObject(apiPost("/program/select", token, requestBody))
+                                            JSONObject(apiPost("/program/select", token, requestBody, 70000))
                                         }
                                         val summary = result.optJSONObject("summary") ?: JSONObject()
                                         val inRules = summary.optInt("in_rules")
