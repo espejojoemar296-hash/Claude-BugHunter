@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +48,9 @@ jobs:
           path: android-app/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
+      - name: Prebuild Android instrumentation test APK
+        working-directory: android-app
+        run: gradle assembleDebugAndroidTest
       - name: Run Android emulator smoke tests
         timeout-minutes: 15
         uses: reactivecircus/android-emulator-runner@v2
@@ -59,5 +62,5 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: cd android-app && adb devices -l && gradle connectedDebugAndroidTest
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: cd android-app && adb devices -l && adb shell getprop sys.boot_completed && gradle connectedDebugAndroidTest --no-build-cache
