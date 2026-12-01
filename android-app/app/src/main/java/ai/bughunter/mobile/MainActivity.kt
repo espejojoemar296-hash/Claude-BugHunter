@@ -1405,11 +1405,28 @@ private fun BugHunterScreen() {
                                         val result = withContext(Dispatchers.IO) {
                                             JSONObject(apiPost("/program/select", token, requestBody, 70000))
                                         }
+                                        if (!result.optBoolean("selected")) {
+                                            throw IllegalStateException("Termux did not confirm program selection.")
+                                        }
+                                        // Confirm the imported file is visible through the same
+                                        // workspace endpoint used by the Workspace screen.
+                                        val workspacePayload = withContext(Dispatchers.IO) {
+                                            apiCall("/workspace", token)
+                                        }
+                                        val workspaceScope = JSONObject(workspacePayload).optJSONObject("scope")
+                                            ?: throw IllegalStateException("Workspace did not return scope status.")
+                                        if (!workspaceScope.optBoolean("exists")) {
+                                            throw IllegalStateException("The scope import completed, but Workspace cannot see scope.md.")
+                                        }
+                                        val importedPreview = workspaceScope.optString("preview")
+                                        if (importedPreview.isBlank()) {
+                                            throw IllegalStateException("Workspace found scope.md but returned an empty preview.")
+                                        }
                                         val summary = result.optJSONObject("summary") ?: JSONObject()
                                         val inRules = summary.optInt("in_rules")
                                         val outRules = summary.optInt("out_rules")
                                         val review = summary.optInt("review")
-                                        scopePreview = result.optString("preview", scopePreview)
+                                        scopePreview = importedPreview
                                         selectedProgramName = result.optString("program", selected.name) +
                                             " (" + result.optString("platform", selected.platform) + ")"
                                         activeSection = "Workspace"
