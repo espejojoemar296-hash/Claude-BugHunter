@@ -1389,11 +1389,48 @@ private fun BugHunterScreen() {
                 confirmButton = {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { selectedOpportunity = null }) { Text("Close") }
-                        TextButton(onClick = {
-                            selectedProgramName = selected.name + " (" + selected.platform + ")"
-                            selectedOpportunity = null
-                            status = "Program selected for local assessment. Verify its live policy manually; network testing remains blocked."
-                        }) { Text("Select Program") }
+                        TextButton(
+                            enabled = connected && !busy,
+                            onClick = {
+                                selectedProgramName = selected.name + " (" + selected.platform + ")"
+                                selectedOpportunity = null
+                                busy = true
+                                status = "Importing the published scope for " + selected.name + "…"
+                                scope.launch {
+                                    try {
+                                        val requestBody = JSONObject()
+                                            .put("platform", selected.platform)
+                                            .put("handle", selected.handle)
+                                            .toString()
+                                        val result = withContext(Dispatchers.IO) {
+                                            JSONObject(apiPost("/program/select", token, requestBody))
+                                        }
+                                        val summary = result.optJSONObject("summary") ?: JSONObject()
+                                        val inRules = summary.optInt("in_rules")
+                                        val outRules = summary.optInt("out_rules")
+                                        val review = summary.optInt("review")
+                                        scopePreview = result.optString("preview", scopePreview)
+                                        selectedProgramName = result.optString("program", selected.name) +
+                                            " (" + result.optString("platform", selected.platform) + ")"
+                                        activeSection = "Workspace"
+                                        status = if (inRules > 0) {
+                                            "Scope " + result.optString("action", "imported") +
+                                                " automatically: " + inRules + " in-scope rule(s), " +
+                                                outRules + " exclusions, " + review +
+                                                " item(s) flagged for review. Confirm the current program policy before any testing; live testing remains blocked."
+                                        } else {
+                                            "Program selected, but the imported scope contains no usable in-scope host rules. Default-deny protection remains active; local-only assessment only."
+                                        }
+                                    } catch (error: Exception) {
+                                        status = "Could not import program scope: " +
+                                            (error.message ?: "unknown error") +
+                                            ". The program was not marked as scope-ready."
+                                    } finally {
+                                        busy = false
+                                    }
+                                }
+                            }
+                        ) { Text(if (busy) "Importing…" else "Select Program & Import Scope") }
                     }
                 }
             )
