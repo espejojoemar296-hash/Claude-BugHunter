@@ -9,6 +9,7 @@ import re
 import secrets
 import stat
 import threading
+import tempfile
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -214,6 +215,69 @@ def load_or_create_token() -> str:
             if fd >= 0:
                 os.close(fd)
     raise OSError("could not safely create or read the API token file")
+
+
+
+def _import_selected_program_scope(platform, handle):
+    """Import a selected public bounty program into the repository's scope.md."""
+    from cbh import scope_import as si
+
+    if not isinstance(platform, str) or not isinstance(handle, str):
+        raise ValueError("platform and handle are required")
+    platform = platform.strip().lower()
+    handle = handle.strip()
+    if not platform or not handle or len(platform) > 32 or len(handle) > 180:
+        raise ValueError("invalid platform or program handle")
+
+    parsed_platform, parsed_handle = si.parse_ref(platform + ":" + handle)
+    data, source_path = si.load_platform(parsed_platform)
+    record = si.find_program(parsed_platform, data, parsed_handle)
+    program = si.program_from_record(parsed_platform, record)
+    program.source = "bounty-targets-data"
+
+    root = Path.cwd().resolve()
+    scope_path = root / "scope.md"
+    if scope_path.is_symlink():
+        raise ValueError("scope.md is a symbolic link; refusing to overwrite it")
+    if scope_path.exists() and not scope_path.is_file():
+        raise ValueError("scope.md exists but is not a regular file")
+
+    if scope_path.exists():
+        existing = scope_path.read_text(encoding="utf-8")
+        rendered = si.merge(existing, program)
+        action = "updated"
+    else:
+        rendered = si.render(program)
+        action = "created"
+
+    fd, temporary = tempfile.mkstemp(prefix=".scope.md.", suffix=".tmp", dir=str(root))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(rendered)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, scope_path)
+    finally:
+        try:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        except OSError:
+            pass
+
+    summary = program.summary()
+    return {
+        "selected": True,
+        "program": program.name or program.handle,
+        "platform": parsed_platform,
+        "handle": program.handle,
+        "scope_file": "scope.md",
+        "action": action,
+        "source": str(source_path),
+        "submission_state": record.get("submission_state"),
+        "summary": summary,
+        "preview": rendered[:5000],
+    }
 
 
 def _workspace_snapshot():
@@ -792,6 +856,20 @@ def make_handler(token: str):
             if not self._authorized():
                 return
             route = urlparse(self.path).path
+
+            if route == "/program/select":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length < 1 or length > 2048:
+                        raise ValueError("invalid request size")
+                    data = json.loads(self.rfile.read(length).decode("utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError("JSON body must be an object")
+                    result = _import_selected_program_scope(data.get("platform"), data.get("handle"))
+                    self._send(200, result)
+                except (ValueError, LookupError, RuntimeError, TypeError, UnicodeError, json.JSONDecodeError, OSError) as exc:
+                    self._send(400, {"error": str(exc)[:300]})
+                return
             if route == "/emergency/stop":
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
