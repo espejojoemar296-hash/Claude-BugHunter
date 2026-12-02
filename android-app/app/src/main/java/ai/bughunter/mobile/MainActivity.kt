@@ -244,6 +244,7 @@ private fun BugHunterScreen() {
     var selectedOpportunity by remember { mutableStateOf<Opportunity?>(null) }
     var selectedOpportunityKey by rememberSaveable { mutableStateOf("") }
     var selectedProgramName by rememberSaveable { mutableStateOf("") }
+    var selectedProgramProfile by rememberSaveable { mutableStateOf("") }
     var ledger by remember { mutableStateOf(listOf<LedgerLine>()) }
     var ledgerAmount by rememberSaveable { mutableStateOf("") }
     var ledgerCurrency by rememberSaveable { mutableStateOf("USD") }
@@ -1142,6 +1143,19 @@ private fun BugHunterScreen() {
                 if (activeSection == "Workspace") {
                 item {
                     Card {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("SELECTED PROGRAM PROFILE", style = MaterialTheme.typography.titleMedium)
+                            if (selectedProgramProfile.isBlank()) {
+                                Text("No imported program profile is available. Select a program from Programs to load its published dataset details.", style = MaterialTheme.typography.bodySmall)
+                            } else {
+                                Text(selectedProgramProfile, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text("Dataset information is reference material, not proof of current authorization. Verify the live policy and record permission separately before approving any target.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+                item {
+                    Card {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("SCOPE", style = MaterialTheme.typography.titleMedium)
                             Text(scopePreview, style = MaterialTheme.typography.bodySmall)
@@ -1513,6 +1527,15 @@ private fun BugHunterScreen() {
                                         scopePreview = importedPreview
                                         selectedProgramName = result.optString("program", selected.name) +
                                             " (" + result.optString("platform", selected.platform) + ")"
+                                        selectedProgramProfile = buildString {
+                                            append("Program: ").append(result.optString("program", selected.name)).append("\\n")
+                                            append("Platform: ").append(result.optString("platform", selected.platform)).append("\\n")
+                                            append("Handle: ").append(result.optString("handle", selected.handle)).append("\\n")
+                                            append("Official listing: ").append(selected.url.ifBlank { "Not supplied by the cached dataset" }).append("\\n")
+                                            append("Dataset source: ").append(result.optString("source", "Unknown")).append("\\n")
+                                            append("Submission state: ").append(result.optString("submission_state").ifBlank { "Not specified" }).append("\\n")
+                                            append("Scope rules: ").append(inRules).append(" in-scope · ").append(outRules).append(" excluded · ").append(review).append(" needs review")
+                                        }
                                         // Carry the imported program context into the authorization
                                         // form so the operator does not have to retype known fields.
                                         scopeFileInput = result.optString("scope_file", "scope.md")
