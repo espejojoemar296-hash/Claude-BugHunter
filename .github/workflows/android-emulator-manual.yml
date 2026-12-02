@@ -48,7 +48,7 @@ jobs:
           # The action launches each script line in its own shell. Keep the
           # working-directory change, test, and diagnostics in one shell line.
           script: |
-            cd android-app && adb devices -l && adb logcat -c && (gradle connectedDebugAndroidTest --no-build-cache; test_status=$?; adb logcat -d -v threadtime > ../android-instrumentation-logcat.txt; mkdir -p ../android-instrumentation-reports; cp -R app/build/reports/androidTests/connected/debug ../android-instrumentation-reports/ 2>/dev/null || true; cp -R app/build/outputs/androidTest-results/connected/debug ../android-instrumentation-reports/results 2>/dev/null || true; exit "$test_status")
+            cd android-app && adb wait-for-device && adb devices -l && adb logcat -c && (ready=0; for attempt in $(seq 1 120); do boot_state="$(adb shell getprop sys.boot_completed | tr -d '\r')"; if [ "$boot_state" = "1" ] && adb shell service check package 2>&1 | grep -q found; then ready=1; break; fi; sleep 5; done; if [ "$ready" != "1" ]; then adb shell getprop sys.boot_completed > ../android-emulator-boot-state.txt; adb shell service check package > ../android-package-service.txt 2>&1; adb logcat -d -v threadtime > ../android-instrumentation-logcat.txt; exit 1; fi; (gradle connectedDebugAndroidTest --no-build-cache; test_status=$?; adb logcat -d -v threadtime > ../android-instrumentation-logcat.txt; mkdir -p ../android-instrumentation-reports; cp -R app/build/reports/androidTests/connected/debug ../android-instrumentation-reports/ 2>/dev/null || true; cp -R app/build/outputs/androidTest-results/connected/debug ../android-instrumentation-reports/results 2>/dev/null || true; exit "$test_status"))
       - name: Upload instrumentation diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -56,6 +56,8 @@ jobs:
           name: android-instrumentation-diagnostics
           path: |
             android-instrumentation-logcat.txt
+            android-emulator-boot-state.txt
+            android-package-service.txt
             android-instrumentation-reports/
           if-no-files-found: warn
           retention-days: 7
