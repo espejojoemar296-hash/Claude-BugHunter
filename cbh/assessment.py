@@ -171,6 +171,8 @@ def _scan(root, aid):
                 continue
             if rel in processed:
                 continue
+            file_complete = True
+            findings_before_file = len(findings)
             try:
                 size = path.stat().st_size
                 if size > _MAX_FILE_BYTES or total + size > _MAX_TOTAL_BYTES:
@@ -181,8 +183,6 @@ def _scan(root, aid):
                 text = _read_document(path)
                 total += size
                 scanned += 1
-                findings_before_file = len(findings)
-                file_complete = True
                 for number, line in enumerate(text.splitlines(), 1):
                     if _STOP.is_set():
                         file_complete = False
@@ -224,7 +224,7 @@ def _scan(root, aid):
                         if len(findings) >= 1000: break
             except (OSError, UnicodeError, zipfile.BadZipFile, KeyError, ValueError, ElementTree.ParseError):
                 skipped += 1
-            if not file_complete if "file_complete" in locals() else False:
+            if not file_complete:
                 del findings[findings_before_file:]
                 scanned = max(0, scanned - 1)
                 total = max(0, total - size)
