@@ -231,6 +231,33 @@ def load_or_create_token() -> str:
 
 
 
+def _install_termux_boot():
+    """Install the fixed API supervisor as a Termux:Boot startup entry."""
+    repo_root = Path(__file__).resolve().parent.parent
+    source = repo_root / "scripts" / "termux-boot" / "50-bughunter-api"
+    if source.is_symlink() or not source.is_file():
+        raise ValueError("BugHunterAI Termux boot entry is missing or unsafe")
+    termux_dir = Path.home() / ".termux"
+    boot_dir = termux_dir / "boot"
+    if termux_dir.is_symlink() or boot_dir.is_symlink():
+        raise ValueError("Termux boot directories must not be symbolic links")
+    boot_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        boot_dir.chmod(0o700)
+        source.chmod(0o700)
+    except OSError:
+        pass
+    destination = boot_dir / "50-bughunter-api"
+    if destination.is_symlink():
+        if destination.resolve() == source.resolve():
+            return {"installed": True, "already_installed": True, "path": str(destination)}
+        raise ValueError("an unexpected Termux boot entry already exists; refusing to replace it")
+    if destination.exists():
+        raise ValueError("a non-symlink Termux boot entry already exists; refusing to replace it")
+    os.symlink(str(source), str(destination))
+    return {"installed": True, "already_installed": False, "path": str(destination)}
+
+
 def _import_selected_program_scope(platform, handle):
     """Import a selected public bounty program into the repository's scope.md."""
     from cbh import scope_import as si
@@ -870,6 +897,17 @@ def make_handler(token: str):
                 return
             route = urlparse(self.path).path
 
+            if route == "/system/boot/install":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length < 0 or length > 1024:
+                        raise ValueError("invalid request size")
+                    if length:
+                        self.rfile.read(length)
+                    self._send(200, _install_termux_boot())
+                except (ValueError, OSError) as exc:
+                    self._send(400, {"error": str(exc)[:200]})
+                return
             if route == "/program/select":
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
