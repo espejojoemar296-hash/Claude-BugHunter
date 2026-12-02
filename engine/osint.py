@@ -2,55 +2,68 @@
 """
 osint.py — deterministic OSINT / scope-expansion phase.
 
-Given a domain, the FIRST step is discovering the in-scope footprint — subdomains,
-live hosts, services, tech — not jumping straight to the apex page. This shells out
-to the installed passive tools (subfinder, assetfinder) + certificate transparency
-(crt.sh), scope-filters the results, then probes each host for liveness + tech stack.
-The live in-scope targets feed per-target recon. No LLM in enumeration (it's mechanical).
-
-PD httpx isn't reliably present (the `httpx` on PATH is often the Python lib), so the
-liveness/tech probe uses a robust curl-based fingerprint that always works.
+Subdomain discovery uses certificate transparency through BugHunterAI's
+IP-pinned HTTP transport. Host liveness probes use the same bounded transport.
+External CLI tools (subfinder, assetfinder, ProjectDiscovery httpx and curl)
+are deliberately not launched: their network requests bypass the app's
+emergency stop, destination pinning and response-size controls.
 """
 import ipaddress
 import json
 import re
-import subprocess
-from shutil import which
-from tempfile import TemporaryDirectory
-from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 
-def _run(cmd, timeout=120):
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
-    except Exception:
-        return ""
+def _transport_get(url, timeout):
+    from cbh.cli import http_get
+    return http_get(
+        url,
+        timeout=timeout,
+        headers={
+            "User-Agent": "BugHunterAI/1.0 (+authorized-security-research)",
+            "Accept-Encoding": "identity",
+        },
+        follow_redirects=False,
+    )
 
 
 def enumerate_subdomains(apex, log=print):
+    """Discover certificate names using the guarded public crt.sh endpoint."""
+    from cbh.safety import emergency_stop_active
+
     subs = {apex}
-    if which("subfinder"):
-        out = _run(["subfinder", "-d", apex, "-silent"], 150)
-        names = [x.strip().lower() for x in out.splitlines() if x.strip()]
-        subs.update(names)
-        log(f"osint: subfinder -> {len(names)} name(s)")
-    if which("assetfinder"):
-        out = _run(["assetfinder", "--subs-only", apex], 90)
-        names = [x.strip().lower() for x in out.splitlines() if x.strip()]
-        subs.update(names)
-        log(f"osint: assetfinder -> +{len(names)} name(s)")
-    crt = _run(["curl", "-s", "-m", "25", f"https://crt.sh/?q=%25.{apex}&output=json"], 30)
+    if emergency_stop_active():
+        log("osint: emergency stop active — certificate lookup skipped")
+        return subs
+
+    query = urlencode({"q": "%25." + apex, "output": "json"})
+    status, _headers, body = _transport_get(
+        "https://crt.sh/?" + query, timeout=25
+    )
+    if status != 200 or not body:
+        why = "HTTP " + str(status) if status else "unreachable / network error"
+        log("osint: crt.sh lookup failed (" + why + "); results may be incomplete")
+        return subs
     try:
-        c = 0
-        for x in json.loads(crt):
-            for nm in x.get("name_value", "").split("\n"):
-                nm = nm.strip().lower()
-                if nm and "*" not in nm:
-                    subs.add(nm); c += 1
-        log(f"osint: crt.sh -> +{c} name(s)")
-    except Exception:
-        log("osint: crt.sh (no data / slow)")
+        rows = json.loads(body)
+    except (TypeError, json.JSONDecodeError):
+        log("osint: crt.sh returned invalid JSON; results may be incomplete")
+        return subs
+    if not isinstance(rows, list):
+        log("osint: crt.sh returned an unexpected response; results may be incomplete")
+        return subs
+
+    added = 0
+    for row in rows:
+        names = row.get("name_value") if isinstance(row, dict) else None
+        if not isinstance(names, str):
+            continue
+        for name in names.lower().splitlines():
+            name = name.strip().rstrip(".")
+            if name and "*" not in name:
+                subs.add(name)
+                added += 1
+    log("osint: crt.sh -> +" + str(added) + " certificate name(s); external CLI enumerators disabled")
     return subs
 
 
@@ -60,82 +73,53 @@ def _fingerprint(headers, body):
         if headers.get(h):
             tech.append(headers[h])
     b = body[:8000].lower()
-    for marker, name in [("/_next/", "Next.js"), ("__next_data__", "Next.js"), ("/_nuxt/", "Nuxt"),
-                         ("ng-version", "Angular"), ("data-reactroot", "React"), ("wp-content", "WordPress"),
-                         ("gatsby", "Gatsby"), ("cdn.shopify", "Shopify"), ("drupal-", "Drupal"),
-                         ("readme.io", "ReadMe"), ("gitbook", "GitBook"), ("docusaurus", "Docusaurus")]:
+    for marker, name in [
+        ("/_next/", "Next.js"), ("__next_data__", "Next.js"), ("/_nuxt/", "Nuxt"),
+        ("ng-version", "Angular"), ("data-reactroot", "React"), ("wp-content", "WordPress"),
+        ("gatsby", "Gatsby"), ("cdn.shopify", "Shopify"), ("drupal-", "Drupal"),
+        ("readme.io", "ReadMe"), ("gitbook", "GitBook"), ("docusaurus", "Docusaurus"),
+    ]:
         if marker in b and name not in tech:
             tech.append(name)
     return tech
 
 
 def probe(host, timeout=12):
-    """Probe https then http; return target dict or None if dead."""
-    with TemporaryDirectory(prefix="cbh-osint-") as scratch:
-        for scheme in ("https", "http"):
-            url = f"{scheme}://{host}/"
-            body_path = Path(scratch) / scheme
-            out = _run(["curl", "-s", "-m", str(timeout), "-L", "-D", "-", "-o", str(body_path), url], timeout + 6)
-            codes = re.findall(r'^HTTP/\S+\s+(\d{3})', out, re.M)
-            if not codes:
-                continue
-            headers = {}
-            for line in out.splitlines():
-                m = re.match(r'^([A-Za-z0-9\-]+):\s*(.*?)\s*$', line)
-                if m:
-                    headers[m.group(1).lower()] = m.group(2)
-            try:
-                body = body_path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                body = ""
-            title = (re.search(r'<title[^>]*>([^<]*)', body, re.I) or [None, ""])[1].strip()
-            return {"host": host, "url": f"{scheme}://{host}/", "status": int(codes[-1]),
-                    "server": headers.get("server", ""), "title": title[:70], "tech": _fingerprint(headers, body)}
-    return None
+    """Probe HTTPS then HTTP with bounded, pinned requests; never follow redirects."""
+    from cbh.safety import emergency_stop_active
 
-
-def _run_stdin(cmd, stdin, timeout=240):
-    try:
-        return subprocess.run(cmd, input=stdin, capture_output=True, text=True, timeout=timeout).stdout
-    except Exception:
-        return ""
-
-
-def _pd_httpx():
-    """Return the ProjectDiscovery httpx binary (httpx-toolkit) — NEVER the Python `httpx`
-    lib that often shadows `httpx` on PATH. None if a real PD binary isn't found."""
-    for cand in ("httpx-toolkit",):
-        if which(cand):
-            try:
-                r = subprocess.run([cand, "-version"], capture_output=True, text=True, timeout=10)
-                blob = (r.stdout + r.stderr).lower()
-                if "projectdiscovery" in blob or "current version" in blob:
-                    return cand
-            except Exception:
-                pass
+    if emergency_stop_active():
+        return None
+    for scheme in ("https", "http"):
+        if emergency_stop_active():
+            return None
+        url = f"{scheme}://{host}/"
+        code, response_headers, body = _transport_get(url, timeout=timeout)
+        if not code:
+            continue
+        headers = {key.lower(): value for key, value in response_headers.items()}
+        title = (re.search(r"<title[^>]*>([^<]*)", body, re.I) or [None, ""])[1].strip()
+        return {
+            "host": host, "url": url, "status": int(code),
+            "server": headers.get("server", ""), "title": title[:70],
+            "tech": _fingerprint(headers, body),
+        }
     return None
 
 
 def probe_hosts(hosts, log=print):
-    """Liveness + tech probe. Prefers PD httpx-toolkit (batch, rich tech-detect); curl fallback."""
-    pd = _pd_httpx()
-    if pd:
-        out = _run_stdin([pd, "-silent", "-json", "-sc", "-title", "-td", "-server",
-                          "-timeout", "12", "-no-color"], "\n".join(hosts))
-        targets = []
-        for line in out.splitlines():
-            try:
-                d = json.loads(line)
-                targets.append({"host": d.get("input") or urlparse(d.get("url", "")).hostname,
-                                "url": d.get("url", ""), "status": d.get("status_code"),
-                                "server": d.get("webserver", ""), "title": (d.get("title") or "")[:70],
-                                "tech": d.get("tech", []) or []})
-            except Exception:
-                pass
-        return targets, pd
-    targets = [probe(h) for h in hosts]
-    return [t for t in targets if t], "curl(fallback — install PD httpx-toolkit)"
+    """Probe hosts individually through the pinned transport; never spawn scanners."""
+    from cbh.safety import emergency_stop_active
 
+    targets = []
+    for host in hosts:
+        if emergency_stop_active():
+            log("osint: emergency stop active — remaining host probes skipped")
+            break
+        target = probe(host)
+        if target:
+            targets.append(target)
+    return targets, "BugHunterAI pinned HTTP transport"
 
 def _is_ip(host):
     try:
