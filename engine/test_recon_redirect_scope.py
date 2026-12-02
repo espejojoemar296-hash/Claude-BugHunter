@@ -160,5 +160,31 @@ class OpenerNoRedirectTests(unittest.TestCase):
         self.assertEqual(cm.exception.code, 302)  # 3xx surfaced, not followed
 
 
+
+class PublicDestinationTests(unittest.TestCase):
+    def test_blocks_loopback_and_private_ip_literals(self):
+        for url in ("http://127.0.0.1/", "http://10.0.0.1/",
+                    "http://192.168.1.1/", "http://[::1]/",
+                    "http://[fc00::1]/"):
+            with self.subTest(url=url):
+                self.assertFalse(recon._public_destination(url))
+
+    def test_blocks_mixed_public_and_private_dns_answers(self):
+        import socket
+        public = (None, None, None, None, ("93.184.216.34", 80))
+        private = (None, None, None, None, ("10.0.0.4", 80))
+        with patch.object(socket, "getaddrinfo", return_value=[public, private]):
+            self.assertFalse(recon._public_destination("https://example.test/"))
+
+    def test_allows_public_dns_answers(self):
+        import socket
+        public = (None, None, None, None, ("93.184.216.34", 443))
+        with patch.object(socket, "getaddrinfo", return_value=[public]):
+            self.assertTrue(recon._public_destination("https://example.test/"))
+
+    def test_rejects_non_http_and_credential_urls(self):
+        self.assertFalse(recon._public_destination("file:///etc/passwd"))
+        self.assertFalse(recon._public_destination("https://user:pass@example.test/"))
+
 if __name__ == "__main__":
     unittest.main()
