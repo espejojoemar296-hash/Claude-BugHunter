@@ -595,6 +595,9 @@ def auth_enforcement_sweep(spec, base, log=print, junk="zzz-pentest-nonexistent-
             data = b"{}" if m in ("post", "put", "patch") else None
             req = urllib.request.Request(url, data=data, method=m.upper(),
                                          headers={"Accept": "application/json", "Content-Type": "application/json"})
+            if not _public_destination(url):
+                log(f"auth-sweep: skipped non-public or unresolvable destination: {url}")
+                continue
             try:
                 code = _OPENER.open(req, timeout=10).status   # no-redirect: a 302 to /login grades as itself
             except urllib.error.HTTPError as e:
