@@ -766,5 +766,61 @@ class LocalApiTests(unittest.TestCase):
 
         self.assertEqual(snapshot["approved_targets"], [])
 
+class TermuxBootInstallTests(unittest.TestCase):
+    def test_boot_installer_is_idempotent_and_uses_repository_supervisor(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from cbh.api import _install_termux_boot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            with patch("cbh.api.Path.home", return_value=home):
+                first = _install_termux_boot()
+                second = _install_termux_boot()
+
+            destination = home / ".termux" / "boot" / "50-bughunter-api"
+            expected = Path(__file__).resolve().parents[1] / "scripts" / "termux-boot" / "50-bughunter-api"
+            self.assertTrue(first["installed"])
+            self.assertFalse(first["already_installed"])
+            self.assertTrue(second["already_installed"])
+            self.assertTrue(destination.is_symlink())
+            self.assertEqual(destination.resolve(), expected.resolve())
+
+    def test_boot_installer_refuses_to_overwrite_existing_entry(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from cbh.api import _install_termux_boot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            boot = home / ".termux" / "boot"
+            boot.mkdir(parents=True)
+            destination = boot / "50-bughunter-api"
+            destination.write_text("# user-managed startup entry\\n", encoding="utf-8")
+
+            with patch("cbh.api.Path.home", return_value=home):
+                with self.assertRaisesRegex(ValueError, "already exists"):
+                    _install_termux_boot()
+
+            self.assertEqual(destination.read_text(encoding="utf-8"), "# user-managed startup entry\\n")
+
+    def test_boot_installer_rejects_symlinked_boot_directory(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from cbh.api import _install_termux_boot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            outside = home / "outside"
+            outside.mkdir()
+            (home / ".termux").symlink_to(outside, target_is_directory=True)
+            with patch("cbh.api.Path.home", return_value=home):
+                with self.assertRaisesRegex(ValueError, "symbolic links"):
+                    _install_termux_boot()
+
+
 if __name__ == "__main__":
     unittest.main()
