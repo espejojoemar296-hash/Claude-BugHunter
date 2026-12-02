@@ -469,45 +469,42 @@ def _gau_urls(scope, log):
 
 
 def _katana_urls(scope, log, depth=2, timeout=150):
-    """Active live crawl (katana, GET-only) -> in-scope URLs. Independent of gau's flakiness."""
-    import subprocess
-    if not which("katana"):
-        log("params: katana not installed — skipping live crawl")
-        return {}
-    urls, crawled = {}, 0
-    for seed in scope.seeds:
-        try:
-            out = subprocess.run(["katana", "-u", seed, "-silent", "-jc", "-d", str(depth),
-                                  "-kf", "all", "-c", "10", "-timeout", "10", "-rl", "100"],
-                                 capture_output=True, text=True, timeout=timeout).stdout
-        except Exception:
-            out = ""
-        for u in out.splitlines():
-            u = u.strip()
-            if u and scope.in_scope_host(u):
-                crawled += 1
-                if "?" in u:
-                    urls.setdefault(u, "katana-crawl")
-    log(f"params: katana live-crawl -> {crawled} in-scope URL(s), {len(urls)} parameterized")
-    return urls
+    """Disabled until the crawler can share recon's guarded, pinned transport.
+
+    Calling an external crawler directly bypasses this module's emergency-stop,
+    response-size and destination checks. Passive URL sources remain available.
+    """
+    log("params: active katana crawl disabled until guarded transport is available")
+    return {}
 
 
 def _probe(url, timeout=12, allow=None):
-    """GET url, return (status_code, body). Status-aware (unlike _get). Redirects are
-    followed one hop at a time only while allow(next) holds; allow=None follows none."""
-    import subprocess
+    """Bounded GET returning (status_code, body); redirects are checked per hop.
 
+    Uses the same public-destination and emergency-stop gates as _get. No curl
+    subprocess is allowed here because it would bypass those controls.
+    """
     def one(u):
+        if _emergency_stopped() or not _public_destination(u):
+            return 0, None, (0, "")
         try:
-            out = subprocess.run(
-                ["curl", "-s", "-m", str(timeout), "-w", "\\n__ST__%{http_code}__LOC__%{redirect_url}", u],
-                capture_output=True, text=True, timeout=timeout + 5).stdout
-            if "__ST__" in out:
-                body, meta = out.rsplit("__ST__", 1)
-                st, _, loc = meta.partition("__LOC__")
-                code = int(st.strip()) if st.strip().isdigit() else 0
-                return code, (loc.strip() or None), (code, body)
-            return 0, None, (0, out)
+            response = _SESS.get(
+                u, timeout=timeout, allow_redirects=False, stream=True
+            )
+            try:
+                chunks, size = [], 0
+                for chunk in response.iter_content(chunk_size=65536):
+                    if not chunk:
+                        continue
+                    size += len(chunk)
+                    if size > MAX_RESPONSE_BYTES:
+                        return 0, None, (0, "")
+                    chunks.append(chunk)
+                body = b"".join(chunks).decode(response.encoding or "utf-8", "replace")
+                return (response.status_code, response.headers.get("location"),
+                        (response.status_code, body))
+            finally:
+                response.close()
         except Exception:
             return 0, None, (0, "")
     return _walk(one, url, allow)
