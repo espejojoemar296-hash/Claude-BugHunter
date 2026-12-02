@@ -12,6 +12,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Rule
+import java.security.KeyStore
 import org.junit.Test
 
 class MainActivitySmokeTest {
@@ -51,5 +52,7 @@ class MainActivitySmokeTest {
 
         TokenVault.clear(context)
         assertNull(TokenVault.load(context))
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        assertEquals(false, keyStore.containsAlias("bughunter_termux_api_aes_gcm_v1"))
     }
 }
