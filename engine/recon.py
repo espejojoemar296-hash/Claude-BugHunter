@@ -28,12 +28,15 @@ _UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
        "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
 
 import gzip
+import io
 import ipaddress
 import socket
 import urllib.error
 import urllib.request
 
 MAX_REDIRECTS = 5
+# Hard cap for untrusted target responses (also bounds decompressed gzip data).
+MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -116,9 +119,28 @@ try:
             if _emergency_stopped() or not _public_destination(u):
                 return 0, None, ("", u, {})
             try:
-                r = _SESS.get(u, timeout=timeout, allow_redirects=False)
-                return (r.status_code, r.headers.get("location"),
-                        (r.text, r.url, {k.lower(): v for k, v in r.headers.items()}))
+                r = _SESS.get(u, timeout=timeout, allow_redirects=False, stream=True)
+                try:
+                    chunks, size = [], 0
+                    for chunk in r.iter_content(chunk_size=65536):
+                        if not chunk:
+                            continue
+                        size += len(chunk)
+                        if size > MAX_RESPONSE_BYTES:
+                            return 0, None, ("", u, {})
+                        chunks.append(chunk)
+                    raw = b"".join(chunks)
+                    encoding = (r.headers.get("content-encoding") or "").lower()
+                    if encoding == "gzip":
+                        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
+                            raw = gz.read(MAX_RESPONSE_BYTES + 1)
+                        if len(raw) > MAX_RESPONSE_BYTES:
+                            return 0, None, ("", u, {})
+                    body = raw.decode(r.encoding or "utf-8", "replace")
+                    return (r.status_code, r.headers.get("location"),
+                            (body, r.url, {k.lower(): v for k, v in r.headers.items()}))
+                finally:
+                    r.close()
             except Exception:
                 return 0, None, ("", u, {})
         return _walk(one, url, allow)
@@ -130,9 +152,14 @@ except ImportError:                          # stdlib fallback
             try:
                 req = urllib.request.Request(u, headers={"User-Agent": _UA, "Accept-Encoding": "gzip"})
                 r = _OPENER.open(req, timeout=timeout)
-                data = r.read()
-                if r.headers.get("Content-Encoding") == "gzip":
-                    data = gzip.decompress(data)
+                data = r.read(MAX_RESPONSE_BYTES + 1)
+                if len(data) > MAX_RESPONSE_BYTES:
+                    return 0, None, ("", u, {})
+                if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                    with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
+                        data = gz.read(MAX_RESPONSE_BYTES + 1)
+                    if len(data) > MAX_RESPONSE_BYTES:
+                        return 0, None, ("", u, {})
                 return (r.status, None,
                         (data.decode("utf-8", "replace"), r.geturl(),
                          {k.lower(): v for k, v in r.headers.items()}))
