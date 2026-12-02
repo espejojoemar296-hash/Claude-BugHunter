@@ -1,6 +1,11 @@
 name: Android emulator instrumentation (manual)
 
 on:
+  push:
+    branches: ["bughunterai/**"]
+    paths:
+      - "android-app/**"
+      - ".github/workflows/android-emulator-manual.yml"
   workflow_dispatch:
 
 permissions:
