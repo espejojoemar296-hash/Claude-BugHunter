@@ -37,7 +37,6 @@ import re
 import tempfile
 import time
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass, field
 
 SOURCE_URL = ("https://raw.githubusercontent.com/arkadiyt/bounty-targets-data/"
@@ -673,13 +672,15 @@ def _cache_dir():
 
 def load_platform(platform, refresh=False, cache_dir=None, opener=None, log=None):
     """The platform's bounty-targets-data dump, cached for CACHE_MAX_AGE seconds."""
+    if opener is not None:
+        raise ValueError("custom network openers are disabled; public metadata must use the pinned transport")
     cache_dir = cache_dir or _cache_dir()
     path = os.path.join(cache_dir, f"{platform}_data.json")
     fresh = os.path.exists(path) and time.time() - os.path.getmtime(path) < CACHE_MAX_AGE
     if not fresh or refresh:
         url = SOURCE_URL.format(platform=platform)
         try:
-            body = _download(url, opener or urllib.request.urlopen)
+            body = _download(url)
             json.loads(body)                                   # never cache a broken body
             os.makedirs(cache_dir, exist_ok=True)
             fd, tmp = tempfile.mkstemp(dir=cache_dir, suffix=".part")
