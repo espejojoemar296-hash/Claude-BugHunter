@@ -261,6 +261,7 @@ private fun BugHunterScreen() {
     var programUrlInput by rememberSaveable { mutableStateOf("") }
     var policyUrlInput by rememberSaveable { mutableStateOf("") }
     var policySnapshotInput by rememberSaveable { mutableStateOf("") }
+    var policyPreviewStatus by rememberSaveable { mutableStateOf("Policy has not been fetched yet.") }
     var authorizedAssetsInput by rememberSaveable { mutableStateOf("") }
     var excludedAssetsInput by rememberSaveable { mutableStateOf("") }
     var authorizationExpiryInput by rememberSaveable { mutableStateOf("") }
@@ -773,6 +774,44 @@ private fun BugHunterScreen() {
                 busy = false
             }
             if (shouldRefresh) refresh()
+        }
+    }
+
+    fun fetchPolicyPreview() {
+        if (!connected || token.isBlank() || busy) return
+        if (policyUrlInput.isBlank()) {
+            policyPreviewStatus = "Enter the official program policy URL first."
+            return
+        }
+        busy = true
+        policyPreviewStatus = "Fetching the current policy securely…"
+        scope.launch {
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    apiPost("/authorization/preview", token,
+                        JSONObject().put("policy_url", policyUrlInput.trim()).toString(),
+                        30000)
+                }
+                val result = JSONObject(response)
+                if (!result.optBoolean("fetched")) {
+                    throw IllegalStateException("The policy page could not be fetched.")
+                }
+                val snapshot = result.optString("policy_snapshot")
+                if (snapshot.length < 80) {
+                    throw IllegalStateException("The fetched page did not contain enough readable policy text.")
+                }
+                policySnapshotInput = snapshot
+                policyUrlInput = result.optString("policy_url", policyUrlInput)
+                authorizationConfirmed = false
+                policyPreviewStatus = "Fetched " + result.optInt("bytes") +
+                    " bytes · SHA-256 " + result.optString("sha256").take(16) +
+                    "… Review the text below and confirm the exact eligible assets and exclusions."
+                status = "Current policy loaded into the authorization form. No target was tested."
+            } catch (error: Exception) {
+                policyPreviewStatus = "Policy fetch failed: " + (error.message ?: "unknown error")
+            } finally {
+                busy = false
+            }
         }
     }
 
@@ -1478,8 +1517,15 @@ private fun BugHunterScreen() {
                                 value = policyUrlInput, onValueChange = { policyUrlInput = it },
                                 label = { Text("Current policy URL (HTTPS)") }, modifier = Modifier.fillMaxWidth(), singleLine = true
                             )
-                            Text("STEP 2 · SAVE THE CURRENT POLICY PROOF", style = MaterialTheme.typography.titleSmall)
-                            Text("Open the official HackerOne Security page and copy the current policy and scope text. Paste it here. Old cached program data is not authorization.", style = MaterialTheme.typography.bodySmall)
+                            Text("STEP 2 · FETCH THE CURRENT POLICY")
+                            Text("BugHunterAI can retrieve the supported public policy page inside the app. Review the fetched text carefully; a successful fetch is not proof that a target is authorized.", style = MaterialTheme.typography.bodySmall)
+                            Button(
+                                onClick = { fetchPolicyPreview() },
+                                enabled = connected && !busy && policyUrlInput.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (busy && policyPreviewStatus.startsWith("Fetching")) "Fetching policy…" else "Fetch current policy inside BugHunterAI") }
+                            Text(policyPreviewStatus, style = MaterialTheme.typography.bodySmall)
+                            Text("The fetched policy text is shown below for your review. If the page requires login or loads content dynamically, fetch may fail; do not proceed using stale cached data.")
                             OutlinedTextField(
                                 value = policySnapshotInput, onValueChange = { policySnapshotInput = it },
                                 label = { Text("Current HackerOne policy text (paste here)") },
@@ -1844,6 +1890,7 @@ private fun BugHunterScreen() {
                                         scopeFileInput = result.optString("scope_file", "scope.md")
                                         programIdInput = selected.platform + ":" + selected.handle
                                         if (selected.url.isNotBlank()) programUrlInput = selected.url
+                                        if (selected.url.isNotBlank() && policyUrlInput.isBlank()) policyUrlInput = selected.url
                                         activeSection = "Workspace"
                                         selectedOpportunity = null
                                         selectedOpportunityKey = ""
