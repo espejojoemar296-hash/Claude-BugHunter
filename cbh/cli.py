@@ -180,14 +180,18 @@ MAX_HTTP_RESPONSE_BYTES = 5 * 1024 * 1024
 MAX_HTTP_REDIRECTS = 5
 
 
-def _public_http_destination(url: str) -> bool:
-    """Reject non-HTTP(S), credentials, and any non-global DNS answer."""
+def _resolve_public_http_addresses(url: str) -> list[str]:
+    """Resolve one HTTP(S) destination and return only an all-public answer set.
+
+    The returned IP is passed directly to the socket connector. The original
+    hostname remains the HTTP Host header and TLS SNI/certificate name.
+    """
     try:
         parsed = urllib.parse.urlsplit(url)
         if parsed.scheme not in ("http", "https") or not parsed.hostname:
-            return False
+            return []
         if parsed.username or parsed.password:
-            return False
+            return []
         try:
             addresses = [ipaddress.ip_address(parsed.hostname)]
         except ValueError:
@@ -196,59 +200,97 @@ def _public_http_destination(url: str) -> bool:
                 family=socket.AF_UNSPEC, type=socket.SOCK_STREAM,
             )
             addresses = [ipaddress.ip_address(item[4][0]) for item in infos]
-        return bool(addresses) and all(address.is_global for address in addresses)
+        if not addresses or not all(address.is_global for address in addresses):
+            return []
+        return sorted({address.compressed for address in addresses})
     except (OSError, ValueError, TypeError):
-        return False
+        return []
+
+
+def _public_http_destination(url: str) -> bool:
+    """Compatibility predicate: true only when every DNS answer is public."""
+    return bool(_resolve_public_http_addresses(url))
+
+
+class _PinnedHTTPConnection(__import__("http.client", fromlist=["HTTPConnection"]).HTTPConnection):
+    """HTTP connection whose TCP socket connects to a previously checked IP."""
+    def __init__(self, host, port, pinned_ip, timeout):
+        super().__init__(host, port, timeout=timeout)
+        self._cbh_pinned_ip = pinned_ip
+
+    def connect(self):
+        self.sock = socket.create_connection(
+            (self._cbh_pinned_ip, self.port), self.timeout, self.source_address
+        )
+
+
+class _PinnedHTTPSConnection(__import__("http.client", fromlist=["HTTPSConnection"]).HTTPSConnection):
+    """HTTPS connection pinned to an IP while preserving hostname TLS identity."""
+    def __init__(self, host, port, pinned_ip, timeout):
+        super().__init__(host, port, timeout=timeout)
+        self._cbh_pinned_ip = pinned_ip
+
+    def connect(self):
+        raw_socket = socket.create_connection(
+            (self._cbh_pinned_ip, self.port), self.timeout, self.source_address
+        )
+        try:
+            self.sock = self._context.wrap_socket(
+                raw_socket, server_hostname=self.host
+            )
+        except Exception:
+            raw_socket.close()
+            raise
 
 
 def http_get(url: str, timeout: int = 5, headers: dict | None = None,
              *, follow_redirects: bool = True) -> tuple[int, dict, str]:
-    """Bounded HTTP GET with emergency-stop and per-hop public-address checks.
+    """Bounded HTTP GET with emergency-stop, per-hop DNS validation and IP pinning.
 
-    Explicit proxy mode is refused because a proxy hides the target connection's
-    resolved address from this process. DNS is preflight-checked; connection-level
-    DNS pinning remains a separate hardening requirement.
+    Each hop is resolved once; the checked IP is used for the TCP connection,
+    while the original hostname is retained for Host, TLS SNI and certificate
+    verification. Proxy mode is refused because proxy-side DNS cannot be pinned.
     """
     from cbh.safety import emergency_stop_active
     if emergency_stop_active():
         return 0, {}, "emergency stop active"
     if _HTTP_OPENER is not None:
         return 0, {}, "configured proxy disabled: destination checks cannot inspect proxy-side DNS"
-    opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({}), _ObserveRedirect()
-    )
     current = url
     for hop in range(MAX_HTTP_REDIRECTS + 1):
         if emergency_stop_active():
             return 0, {}, "emergency stop active"
-        if not _public_http_destination(current):
+        pinned_addresses = _resolve_public_http_addresses(current)
+        if not pinned_addresses:
             return 0, {}, "blocked non-public or unresolvable destination"
-        req = urllib.request.Request(current, headers=headers or {})
-        req.cbh_follow_redirects = False
-        response = None
         try:
+            parsed = urllib.parse.urlsplit(current)
+            if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                return 0, {}, "blocked non-public or unresolvable destination"
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            path = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+            connection_type = _PinnedHTTPSConnection if parsed.scheme == "https" else _PinnedHTTPConnection
+            connection = connection_type(parsed.hostname, port, pinned_addresses[0], timeout)
             try:
-                response = opener.open(req, timeout=timeout)
-            except urllib.error.HTTPError as error:
-                response = error
-            status = getattr(response, "status", getattr(response, "code", 0))
-            response_headers = dict(response.headers or {})
-            if follow_redirects and 300 <= status < 400:
-                location = response.headers.get("Location")
-                if location:
-                    next_url = urllib.parse.urljoin(current, location)
-                    if hop < MAX_HTTP_REDIRECTS:
-                        current = next_url
+                connection.request("GET", path, headers=headers or {})
+                response = connection.getresponse()
+                status = response.status
+                response_headers = dict(response.getheaders())
+                if follow_redirects and 300 <= status < 400:
+                    location = response.getheader("Location")
+                    if location:
+                        if hop >= MAX_HTTP_REDIRECTS:
+                            return 0, {}, "redirect limit exceeded"
+                        current = urllib.parse.urljoin(current, location)
                         continue
-            body_bytes = response.read(MAX_HTTP_RESPONSE_BYTES + 1)
-            if len(body_bytes) > MAX_HTTP_RESPONSE_BYTES:
-                return 0, {}, "response exceeded 5 MiB safety limit"
-            return status, response_headers, body_bytes.decode("utf-8", errors="replace")
+                body_bytes = response.read(MAX_HTTP_RESPONSE_BYTES + 1)
+                if len(body_bytes) > MAX_HTTP_RESPONSE_BYTES:
+                    return 0, {}, "response exceeded 5 MiB safety limit"
+                return status, response_headers, body_bytes.decode("utf-8", errors="replace")
+            finally:
+                connection.close()
         except Exception as error:
             return 0, {}, str(error)
-        finally:
-            if response is not None:
-                response.close()
     return 0, {}, "redirect limit exceeded"
 
 
