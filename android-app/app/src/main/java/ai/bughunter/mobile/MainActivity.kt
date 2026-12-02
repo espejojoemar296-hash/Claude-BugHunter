@@ -283,6 +283,7 @@ private fun BugHunterScreen() {
     var openedFileTitle by remember { mutableStateOf<String?>(null) }
     var openedFileContent by rememberSaveable { mutableStateOf("") }
     var backupStatus by rememberSaveable { mutableStateOf("No backup or restore operation yet.") }
+    var bootStatus by rememberSaveable { mutableStateOf("Automatic startup has not been configured from this app.") }
     var exportPath by rememberSaveable { mutableStateOf("") }
     var exportFormat by rememberSaveable { mutableStateOf("markdown") }
     var exportStatus by rememberSaveable { mutableStateOf("") }
@@ -1270,8 +1271,33 @@ private fun BugHunterScreen() {
                                 Text(if (connected) "Connected to 127.0.0.1:8765" else "Disconnected")
                                 Text("The API token is encrypted with Android Keystore AES-GCM. It is never included in workspace exports or previews.",
                                     style = MaterialTheme.typography.bodySmall)
-                                Text("Automatic startup: install and open Termux:Boot once, then run scripts/install-termux-boot.sh from the BugHunterAI repository in Termux. After reboot, the API supervisor starts the local service; this app retries the saved encrypted token while open. If Termux:Boot has not been configured, start the API manually.",
+                                Text("Install and open the free Termux:Boot companion once. Then use the button below to install BugHunterAI's fixed startup supervisor—no shell command is needed. After reboot, Termux:Boot starts the loopback API and this app reconnects with its saved encrypted token. Android may still delay startup if Termux is force-stopped or battery-restricted.",
                                     style = MaterialTheme.typography.bodySmall)
+                                Button(
+                                    onClick = {
+                                        busy = true
+                                        scope.launch {
+                                            try {
+                                                val response = withContext(Dispatchers.IO) {
+                                                    apiPost("/system/boot/install", token, "{}")
+                                                }
+                                                val result = JSONObject(response)
+                                                bootStatus = if (result.optBoolean("already_installed")) {
+                                                    "Automatic startup is already installed."
+                                                } else {
+                                                    "Automatic startup installed at " + result.optString("path")
+                                                }
+                                            } catch (error: Exception) {
+                                                bootStatus = "Could not install automatic startup: " + (error.message ?: "unknown error")
+                                            } finally {
+                                                busy = false
+                                            }
+                                        }
+                                    },
+                                    enabled = connected && !busy,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Enable Termux:Boot startup") }
+                                Text(bootStatus, style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
