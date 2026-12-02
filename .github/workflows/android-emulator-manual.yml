@@ -13,8 +13,8 @@ permissions:
 
 jobs:
   instrumentation:
-    # Use the lean AOSP image: this UI suite does not need Google Play Services,
-    # and the Google APIs image caused app-startup ANRs under software emulation.
+    # Android Test Device (ATD) images omit consumer launcher/services and are
+    # optimized for instrumentation. This avoids startup CPU pressure on hosted CI.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -37,14 +37,16 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
-          target: default
+          target: aosp_atd
           arch: x86_64
-          profile: pixel_2
+          cores: 2
+          ram-size: 2048M
           disable-animations: true
+          disable-spellchecker: true
           emulator-boot-timeout: 1200
-          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 4
-          # The action launches each script line in its own shell. Keep the
-          # working-directory change, test, and diagnostics in one shell line.
+          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -camera-back none
+          # Keep execution and diagnostics in one shell: each script line may
+          # otherwise run in a separate shell in the action.
           script: |
             cd android-app && adb wait-for-device && adb devices -l && adb logcat -c && (ready=0; for attempt in $(seq 1 120); do boot_state="$(adb shell getprop sys.boot_completed | tr -d '\r')"; if [ "$boot_state" = "1" ] && adb shell service check package 2>&1 | grep -q found; then ready=1; break; fi; sleep 5; done; if [ "$ready" != "1" ]; then adb shell getprop sys.boot_completed > ../android-emulator-boot-state.txt; adb shell service check package > ../android-package-service.txt 2>&1; adb logcat -d -v threadtime > ../android-instrumentation-logcat.txt; exit 1; fi; (gradle connectedDebugAndroidTest --no-build-cache; test_status=$?; adb logcat -d -v threadtime > ../android-instrumentation-logcat.txt; mkdir -p ../android-instrumentation-reports; cp -R app/build/reports/androidTests/connected/debug ../android-instrumentation-reports/ 2>/dev/null || true; cp -R app/build/outputs/androidTest-results/connected/debug ../android-instrumentation-reports/results 2>/dev/null || true; exit "$test_status"))
       - name: Upload instrumentation diagnostics
