@@ -1,5 +1,6 @@
 import json
 import unittest
+from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
 
 from engine import osint
@@ -18,6 +19,8 @@ class GuardedOsintTransportTests(unittest.TestCase):
         self.assertEqual(names, {"example.test", "api.example.test", "www.example.test"})
         self.assertFalse(transport.call_args.kwargs["follow_redirects"])
         self.assertEqual(transport.call_args.kwargs["timeout"], 25)
+        query = parse_qs(urlsplit(transport.call_args.args[0]).query)
+        self.assertEqual(query["q"], ["%.example.test"])
         self.assertEqual(transport.call_args.kwargs["headers"]["Accept-Encoding"], "identity")
 
     def test_emergency_stop_prevents_certificate_lookup_and_host_probe(self):
