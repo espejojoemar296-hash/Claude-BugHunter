@@ -149,7 +149,20 @@ def _start_engagement(config_name):
         global _JOB
         try:
             from cbh.engagement import run_approved_engagement
-            result = run_approved_engagement(config_path)
+            # Keep new engagement reports inside the app-visible workspace so
+            # the Android Workspace screen can preview and export them.
+            workspace_root = Path.cwd().resolve()
+            reports_root = workspace_root / "reports"
+            if reports_root.is_symlink():
+                raise ValueError("workspace reports directory must not be a symbolic link")
+            reports_root.mkdir(parents=True, exist_ok=True)
+            engagement_root = reports_root / "engagements"
+            if engagement_root.is_symlink():
+                raise ValueError("engagement reports directory must not be a symbolic link")
+            engagement_root.mkdir(mode=0o700, exist_ok=True)
+            if engagement_root.resolve().parent != reports_root.resolve():
+                raise ValueError("engagement reports directory escaped the workspace")
+            result = run_approved_engagement(config_path, base=engagement_root)
             with _JOB_LOCK:
                 _JOB = {"status": "completed", "config": config_name, "result": result}
         except Exception as exc:
