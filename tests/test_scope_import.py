@@ -428,31 +428,32 @@ class FetchTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.calls = []
 
-    def opener(self, body):
-        def _open(req, timeout):
-            self.calls.append(req.full_url)
-            if isinstance(body, Exception):
-                raise body
-            return _Resp(body)
-        return _open
-
     def test_download_then_cache(self):
-        data, path = si.load_platform("hackerone", cache_dir=self.tmp.name,
-                                      opener=self.opener(json.dumps([H1_RECORD]).encode()))
+        with patch("cbh.cli.http_get", return_value=(200, {}, json.dumps([H1_RECORD]))) as transport:
+            data, path = si.load_platform("hackerone", cache_dir=self.tmp.name)
         self.assertEqual(data[0]["handle"], "acme")
-        self.assertTrue(self.calls[0].endswith("/hackerone_data.json"))
-        si.load_platform("hackerone", cache_dir=self.tmp.name, opener=self.opener(b"[]"))
-        self.assertEqual(len(self.calls), 1)                         # fresh cache: no request
+        self.assertTrue(path.endswith("/hackerone_data.json"))
+        self.assertEqual(transport.call_args.kwargs["max_response_bytes"], si.MAX_DOWNLOAD)
+        self.assertFalse(transport.call_args.kwargs["follow_redirects"])
+        with patch("cbh.cli.http_get") as cached_transport:
+            si.load_platform("hackerone", cache_dir=self.tmp.name)
+        cached_transport.assert_not_called()                         # fresh cache: no request
 
     def test_failed_refresh_falls_back_to_cache_and_never_caches_junk(self):
-        si.load_platform("bugcrowd", cache_dir=self.tmp.name, opener=self.opener(b"[]"))
+        with patch("cbh.cli.http_get", return_value=(200, {}, "[]")):
+            si.load_platform("bugcrowd", cache_dir=self.tmp.name)
         logs = []
-        data, _ = si.load_platform("bugcrowd", refresh=True, cache_dir=self.tmp.name,
-                                   opener=self.opener(b"<html>rate limited</html>"), log=logs.append)
+        with patch("cbh.cli.http_get", return_value=(0, {}, "offline")):
+            data, _ = si.load_platform("bugcrowd", refresh=True, cache_dir=self.tmp.name, log=logs.append)
         self.assertEqual(data, [])
         self.assertIn("using cached", logs[0])
-        with self.assertRaises(RuntimeError):
-            si.load_platform("intigriti", cache_dir=self.tmp.name, opener=self.opener(OSError("offline")))
+        with patch("cbh.cli.http_get", return_value=(0, {}, "offline")):
+            with self.assertRaises(RuntimeError):
+                si.load_platform("intigriti", cache_dir=self.tmp.name)
+
+    def test_custom_network_openers_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "custom network openers are disabled"):
+            si.load_platform("hackerone", cache_dir=self.tmp.name, opener=lambda *_: None)
 
 
 class CliTests(unittest.TestCase):
