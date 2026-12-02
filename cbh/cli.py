@@ -176,36 +176,80 @@ def detect_burp() -> str | None:
     return None
 
 
+MAX_HTTP_RESPONSE_BYTES = 5 * 1024 * 1024
+MAX_HTTP_REDIRECTS = 5
+
+
+def _public_http_destination(url: str) -> bool:
+    """Reject non-HTTP(S), credentials, and any non-global DNS answer."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return False
+        if parsed.username or parsed.password:
+            return False
+        try:
+            addresses = [ipaddress.ip_address(parsed.hostname)]
+        except ValueError:
+            infos = socket.getaddrinfo(
+                parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80),
+                family=socket.AF_UNSPEC, type=socket.SOCK_STREAM,
+            )
+            addresses = [ipaddress.ip_address(item[4][0]) for item in infos]
+        return bool(addresses) and all(address.is_global for address in addresses)
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def http_get(url: str, timeout: int = 5, headers: dict | None = None,
              *, follow_redirects: bool = True) -> tuple[int, dict, str]:
-    """Stdlib HTTP GET returning (status_code, headers_dict, body_str). Routes
-    through the configured proxy (e.g. Burp) if `configure_http_proxy()` was
-    called. Set follow_redirects=False to observe the first response.
-    Returns (0, {}, error_msg) on failure."""
+    """Bounded HTTP GET with emergency-stop and per-hop public-address checks.
+
+    Explicit proxy mode is refused because a proxy hides the target connection's
+    resolved address from this process. DNS is preflight-checked; connection-level
+    DNS pinning remains a separate hardening requirement.
+    """
     from cbh.safety import emergency_stop_active
     if emergency_stop_active():
         return 0, {}, "emergency stop active"
-    req = urllib.request.Request(url, headers=headers or {})
-    req.cbh_follow_redirects = follow_redirects
     if _HTTP_OPENER is not None:
-        open_request = _HTTP_OPENER.open
-    elif follow_redirects:
-        open_request = urllib.request.urlopen
-    else:
-        open_request = urllib.request.build_opener(_ObserveRedirect()).open
-    try:
-        with open_request(req, timeout=timeout) as r:
-            body = r.read().decode("utf-8", errors="replace")
-            return r.status, dict(r.headers), body
-    except urllib.error.HTTPError as e:
+        return 0, {}, "configured proxy disabled: destination checks cannot inspect proxy-side DNS"
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), _ObserveRedirect()
+    )
+    current = url
+    for hop in range(MAX_HTTP_REDIRECTS + 1):
+        if emergency_stop_active():
+            return 0, {}, "emergency stop active"
+        if not _public_http_destination(current):
+            return 0, {}, "blocked non-public or unresolvable destination"
+        req = urllib.request.Request(current, headers=headers or {})
+        req.cbh_follow_redirects = False
+        response = None
         try:
-            with e:
-                body = e.read().decode("utf-8", errors="replace")
-        except Exception:
-            body = ""
-        return e.code, dict(e.headers or {}), body
-    except Exception as e:
-        return 0, {}, str(e)
+            try:
+                response = opener.open(req, timeout=timeout)
+            except urllib.error.HTTPError as error:
+                response = error
+            status = getattr(response, "status", getattr(response, "code", 0))
+            response_headers = dict(response.headers or {})
+            if follow_redirects and 300 <= status < 400:
+                location = response.headers.get("Location")
+                if location:
+                    next_url = urllib.parse.urljoin(current, location)
+                    if hop < MAX_HTTP_REDIRECTS:
+                        current = next_url
+                        continue
+            body_bytes = response.read(MAX_HTTP_RESPONSE_BYTES + 1)
+            if len(body_bytes) > MAX_HTTP_RESPONSE_BYTES:
+                return 0, {}, "response exceeded 5 MiB safety limit"
+            return status, response_headers, body_bytes.decode("utf-8", errors="replace")
+        except Exception as error:
+            return 0, {}, str(error)
+        finally:
+            if response is not None:
+                response.close()
+    return 0, {}, "redirect limit exceeded"
 
 
 # ============================================================
