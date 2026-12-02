@@ -180,5 +180,39 @@ class AuthorizationVaultTests(unittest.TestCase):
                 self.record()
         self.assertEqual(list(self.vault.glob("*.json")), [])
 
+
+class PolicyFetchTransportTests(unittest.TestCase):
+    def test_policy_fetch_uses_pinned_transport_and_checks_each_redirect(self):
+        from cbh.authorization import _fetch_policy_page
+        policy_url = "https://hackerone.com/programs/test/policy"
+        with patch("cbh.cli.http_get", side_effect=[
+            (302, {"Location": "/programs/test/policy-current"}, ""),
+            (200, {"Content-Type": "text/html; charset=utf-8"}, "<html>policy</html>"),
+        ]) as transport:
+            body, final_url = _fetch_policy_page(policy_url)
+        self.assertEqual(body, b"<html>policy</html>")
+        self.assertEqual(final_url, "https://hackerone.com/programs/test/policy-current")
+        self.assertEqual(transport.call_count, 2)
+        self.assertTrue(all(call.kwargs["follow_redirects"] is False
+                            for call in transport.call_args_list))
+
+    def test_policy_fetch_rejects_external_redirect_before_requesting_it(self):
+        from cbh.authorization import _fetch_policy_page
+        with patch("cbh.cli.http_get", return_value=(
+            302, {"Location": "https://evil.example/collect"}, ""
+        )) as transport:
+            with self.assertRaisesRegex(AuthorizationError, "supported bounty platform"):
+                _fetch_policy_page("https://hackerone.com/programs/test/policy")
+        transport.assert_called_once()
+
+    def test_policy_fetch_stops_when_emergency_stop_is_active(self):
+        from cbh.authorization import _fetch_policy_page
+        with patch("cbh.safety.emergency_stop_active", return_value=True):
+            with patch("cbh.cli.http_get") as transport:
+                with self.assertRaisesRegex(AuthorizationError, "emergency stop"):
+                    _fetch_policy_page("https://hackerone.com/programs/test/policy")
+        transport.assert_not_called()
+
+
 if ( __name__ == "__main__" ):
     unittest.main()
