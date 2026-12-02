@@ -960,6 +960,50 @@ def make_handler(token: str):
                 except (ValueError, TypeError, OSError) as exc:
                     self._send(400, {"error": str(exc)[:240]})
                 return
+            if route == "/finding/triage":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length < 1 or length > 2048:
+                        raise ValueError("invalid request size")
+                    data = json.loads(self.rfile.read(length).decode("utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError("JSON body must be an object")
+                    relative_path = data.get("path")
+                    if not isinstance(relative_path, str) or not relative_path or len(relative_path) > 512:
+                        raise ValueError("path must be a non-empty relative Markdown path")
+                    relative = Path(relative_path)
+                    if relative.is_absolute() or ".." in relative.parts or relative.suffix.lower() != ".md":
+                        raise ValueError("triage accepts only safe relative Markdown files")
+                    if not relative.parts or relative.parts[0] not in {"findings", ".bughunter-assessments"}:
+                        raise ValueError("triage accepts Markdown files in findings/ or .bughunter-assessments/")
+                    root = Path.cwd().resolve()
+                    candidate = root / relative
+                    current = root
+                    for part in relative.parts:
+                        current = current / part
+                        if current.is_symlink():
+                            raise ValueError("symbolic links are not allowed")
+                    resolved = candidate.resolve()
+                    if root not in resolved.parents or not resolved.is_file():
+                        raise ValueError("finding file was not found inside the workspace")
+                    if resolved.stat().st_size > 256 * 1024:
+                        raise ValueError("finding exceeds the 256 KiB triage limit")
+                    from types import SimpleNamespace
+                    from contextlib import redirect_stdout
+                    import io
+                    output = io.StringIO()
+                    from cbh.cli import cmd_triage
+                    with redirect_stdout(output):
+                        exit_code = cmd_triage(SimpleNamespace(finding=str(resolved)))
+                    rendered = output.getvalue()
+                    verdict = "PASS" if exit_code == 0 else "DOWNGRADE" if exit_code == 1 else "KILL"
+                    self._send(200, {
+                        "path": relative.as_posix(), "exit_code": exit_code,
+                        "verdict": verdict, "output": rendered[:12000],
+                    })
+                except (ValueError, TypeError, UnicodeError, json.JSONDecodeError, OSError) as exc:
+                    self._send(400, {"error": str(exc)[:240]})
+                return
             if route == "/workspace/file":
                 try:
                     length = int(self.headers.get("Content-Length", "0"))
