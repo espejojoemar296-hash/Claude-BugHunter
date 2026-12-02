@@ -142,6 +142,48 @@ class LocalApiTests(unittest.TestCase):
                     self.post("/finding/triage", {"path": path})
                 self.assertEqual(caught.exception.code, 400)
 
+    def test_report_draft_route_creates_platform_specific_reviewable_markdown(self):
+        import tempfile
+        from pathlib import Path
+
+        finding = """# Example authorization flaw
+- Target: https://app.example.test (in scope)
+- Severity: High
+- Summary: An authenticated user can read another user's private record.
+- Steps: Sign in as user A, request the record belonging to user B.
+- Impact: Exposure of private account data.
+- Remediation: Enforce object-level authorization.
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "findings").mkdir()
+            (root / "findings" / "authorization.md").write_text(finding, encoding="utf-8")
+            with patch("cbh.api.Path.cwd", return_value=root):
+                status, payload = self.post("/reports/draft", {
+                    "path": "findings/authorization.md", "platform": "bugcrowd",
+                })
+            self.assertEqual(status, 201, payload)
+            self.assertEqual(payload["platform"], "bugcrowd")
+            self.assertTrue(payload["path"].startswith("reports/authorization_bugcrowd_"))
+            draft = root / payload["path"]
+            self.assertTrue(draft.is_file())
+            rendered = draft.read_text(encoding="utf-8")
+            self.assertIn("Bug type (VRT)", rendered)
+            self.assertIn("Human review is required", payload["message"])
+
+    def test_report_draft_route_rejects_unsafe_paths_and_platforms(self):
+        for body in (
+            {"path": "../outside.md", "platform": "hackerone"},
+            {"path": "reports/old.md", "platform": "hackerone"},
+            {"path": "/tmp/outside.md", "platform": "hackerone"},
+            {"path": "findings/item.txt", "platform": "hackerone"},
+            {"path": "findings/item.md", "platform": "unknown"},
+        ):
+            with self.subTest(body=body):
+                with self.assertRaises(HTTPError) as caught:
+                    self.post("/reports/draft", body)
+                self.assertEqual(caught.exception.code, 400)
+
     def test_report_export_route_redacts_and_supports_html_json_and_markdown(self):
         import tempfile
         from pathlib import Path
