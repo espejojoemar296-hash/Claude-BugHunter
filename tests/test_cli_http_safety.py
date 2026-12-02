@@ -87,8 +87,8 @@ class HttpGetSafetyTests(unittest.TestCase):
     ):
         first = Mock()
         first.status = 302
-        first.getheaders.return_value = [("Location", "https://other.example/next")]
-        first.getheader.return_value = "https://other.example/next"
+        first.getheaders.return_value = [("Location", "http://other.example/next")]
+        first.getheader.return_value = "http://other.example/next"
         second = Mock()
         second.status = 200
         second.getheaders.return_value = []
@@ -96,7 +96,7 @@ class HttpGetSafetyTests(unittest.TestCase):
         connection_cls.return_value.getresponse.side_effect = [first, second]
 
         result = cli.http_get(
-            "https://example.test/start",
+            "http://example.test/start",
             headers={"Authorization": "Bearer secret", "Cookie": "sid=secret", "Accept": "text/plain"},
         )
 
