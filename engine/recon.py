@@ -152,17 +152,20 @@ except ImportError:                          # stdlib fallback
             try:
                 req = urllib.request.Request(u, headers={"User-Agent": _UA, "Accept-Encoding": "gzip"})
                 r = _OPENER.open(req, timeout=timeout)
-                data = r.read(MAX_RESPONSE_BYTES + 1)
-                if len(data) > MAX_RESPONSE_BYTES:
-                    return 0, None, ("", u, {})
-                if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
-                    with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
-                        data = gz.read(MAX_RESPONSE_BYTES + 1)
+                try:
+                    data = r.read(MAX_RESPONSE_BYTES + 1)
                     if len(data) > MAX_RESPONSE_BYTES:
                         return 0, None, ("", u, {})
-                return (r.status, None,
-                        (data.decode("utf-8", "replace"), r.geturl(),
-                         {k.lower(): v for k, v in r.headers.items()}))
+                    if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                        with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
+                            data = gz.read(MAX_RESPONSE_BYTES + 1)
+                        if len(data) > MAX_RESPONSE_BYTES:
+                            return 0, None, ("", u, {})
+                    return (r.status, None,
+                            (data.decode("utf-8", "replace"), r.geturl(),
+                             {k.lower(): v for k, v in r.headers.items()}))
+                finally:
+                    r.close()
             except urllib.error.HTTPError as e:
                 hdrs = {k.lower(): v for k, v in (e.headers or {}).items()}
                 return e.code, hdrs.get("location"), ("", u, hdrs)
@@ -646,12 +649,18 @@ def auth_enforcement_sweep(spec, base, log=print, junk="zzz-pentest-nonexistent-
             if not _public_destination(url):
                 log(f"auth-sweep: skipped non-public or unresolvable destination: {url}")
                 continue
+            response = None
             try:
-                code = _OPENER.open(req, timeout=10).status   # no-redirect: a 302 to /login grades as itself
-            except urllib.error.HTTPError as e:
-                code = e.code
+                try:
+                    response = _OPENER.open(req, timeout=10)  # no-redirect: a 302 to /login grades as itself
+                except urllib.error.HTTPError as e:
+                    response = e
+                code = getattr(response, "status", getattr(response, "code", 0))
             except Exception:
                 code = 0
+            finally:
+                if response is not None:
+                    response.close()
             n += 1
             if code in (200, 201, 202, 204, 422):     # reached the handler/validation unauth = NOT enforced
                 broken.append({"url": url, "param": "", "vuln_class": "auth-bypass", "source": "auth-sweep",
