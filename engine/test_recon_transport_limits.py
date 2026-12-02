@@ -9,8 +9,7 @@ class ReconTransportLimitTests(unittest.TestCase):
     @patch.object(recon, "_emergency_stopped", return_value=False)
     def test_get_maps_transport_limit_failure_to_empty_result(self, _stopped, pinned):
         body, final, headers = recon._get("https://example.test/")
-        self.assertEqual((body, final, headers), ("response exceeded 5 MiB safety limit",
-                                                  "https://example.test/", {}))
+        self.assertEqual((body, final, headers), ("", "https://example.test/", {}))
         pinned.assert_called_once_with("https://example.test/", 20)
 
     @patch.object(recon, "_pinned_get", return_value=(200, {"Content-Type": "text/plain"}, "ok"))
