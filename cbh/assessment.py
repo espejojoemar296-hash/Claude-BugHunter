@@ -181,11 +181,15 @@ def _scan(root, aid):
                 text = _read_document(path)
                 total += size
                 scanned += 1
+                findings_before_file = len(findings)
+                file_complete = True
                 for number, line in enumerate(text.splitlines(), 1):
                     if _STOP.is_set():
+                        file_complete = False
                         break
                     if time.monotonic() >= deadline:
                         timed_out = True
+                        file_complete = False
                         break
                     for category, pattern, guidance in _RULES:
                         if pattern.search(line):
@@ -204,7 +208,9 @@ def _scan(root, aid):
                             item["deduplication_key"] = _key(item)
                             findings.append(item)
                     if len(findings) >= 1000: break
-                if path.suffix.lower() == ".py" and len(findings) < 1000 and not _STOP.is_set():
+                if _STOP.is_set():
+                    file_complete = False
+                if file_complete and path.suffix.lower() == ".py" and len(findings) < 1000:
                     from cbh.ast_analysis import analyze_python
                     for candidate in analyze_python(text):
                         item = {
@@ -218,9 +224,15 @@ def _scan(root, aid):
                         if len(findings) >= 1000: break
             except (OSError, UnicodeError, zipfile.BadZipFile, KeyError, ValueError, ElementTree.ParseError):
                 skipped += 1
+            if not file_complete if "file_complete" in locals() else False:
+                del findings[findings_before_file:]
+                scanned = max(0, scanned - 1)
+                total = max(0, total - size)
+                save_checkpoint()
+                break
             processed.add(rel)
             save_checkpoint()
-            if timed_out or scanned >= _MAX_FILES or len(findings) >= 1000: break
+            if timed_out or _STOP.is_set() or scanned >= _MAX_FILES or len(findings) >= 1000: break
         if timed_out or scanned >= _MAX_FILES or len(findings) >= 1000: break
     unique = {}
     for item in findings: unique.setdefault(item["deduplication_key"], item)
