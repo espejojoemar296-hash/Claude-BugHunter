@@ -334,6 +334,35 @@ class LocalApiTests(unittest.TestCase):
             urlopen(req, timeout=3)
         self.assertEqual(caught.exception.code, 400)
 
+    def test_new_engagement_reports_are_saved_in_workspace_for_android(self):
+        import tempfile
+        import threading
+        from pathlib import Path
+        from unittest.mock import patch
+        from cbh.api import _start_engagement
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            approved = root / "targets" / "approved"
+            approved.mkdir(parents=True)
+            (approved / "demo.json").write_text("{}", encoding="utf-8")
+            completed = threading.Event()
+            captured = {}
+
+            def fake_run(config_path, *, base):
+                captured["config"] = config_path
+                captured["base"] = base
+                completed.set()
+                return {"ok": True, "report": str(base / "demo" / "report.md")}
+
+            with patch("cbh.api.Path.cwd", return_value=root):
+                with patch("cbh.engagement.run_approved_engagement", side_effect=fake_run):
+                    self.assertTrue(_start_engagement("demo.json"))
+                    self.assertTrue(completed.wait(3))
+
+            self.assertEqual(captured["base"], root / "reports" / "engagements")
+            self.assertTrue(captured["base"].is_dir())
+
     def test_workspace_includes_engagement_report_drafts(self):
         import tempfile
         from pathlib import Path
