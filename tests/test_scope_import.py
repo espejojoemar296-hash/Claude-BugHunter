@@ -429,25 +429,25 @@ class FetchTests(unittest.TestCase):
         self.calls = []
 
     def test_download_then_cache(self):
-        with patch("cbh.cli.http_get", return_value=(200, {}, json.dumps([H1_RECORD]))) as transport:
+        with mock.patch("cbh.cli.http_get", return_value=(200, {}, json.dumps([H1_RECORD]))) as transport:
             data, path = si.load_platform("hackerone", cache_dir=self.tmp.name)
         self.assertEqual(data[0]["handle"], "acme")
         self.assertTrue(path.endswith("/hackerone_data.json"))
         self.assertEqual(transport.call_args.kwargs["max_response_bytes"], si.MAX_DOWNLOAD)
         self.assertFalse(transport.call_args.kwargs["follow_redirects"])
-        with patch("cbh.cli.http_get") as cached_transport:
+        with mock.patch("cbh.cli.http_get") as cached_transport:
             si.load_platform("hackerone", cache_dir=self.tmp.name)
         cached_transport.assert_not_called()                         # fresh cache: no request
 
     def test_failed_refresh_falls_back_to_cache_and_never_caches_junk(self):
-        with patch("cbh.cli.http_get", return_value=(200, {}, "[]")):
+        with mock.patch("cbh.cli.http_get", return_value=(200, {}, "[]")):
             si.load_platform("bugcrowd", cache_dir=self.tmp.name)
         logs = []
-        with patch("cbh.cli.http_get", return_value=(0, {}, "offline")):
+        with mock.patch("cbh.cli.http_get", return_value=(0, {}, "offline")):
             data, _ = si.load_platform("bugcrowd", refresh=True, cache_dir=self.tmp.name, log=logs.append)
         self.assertEqual(data, [])
         self.assertIn("using cached", logs[0])
-        with patch("cbh.cli.http_get", return_value=(0, {}, "offline")):
+        with mock.patch("cbh.cli.http_get", return_value=(0, {}, "offline")):
             with self.assertRaises(RuntimeError):
                 si.load_platform("intigriti", cache_dir=self.tmp.name)
 
