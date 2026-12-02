@@ -5,6 +5,20 @@ import recon
 
 
 class ReconTransportLimitTests(unittest.TestCase):
+    def test_probe_follows_only_scope_approved_redirects(self):
+        with patch.object(recon, "_pinned_get", side_effect=[
+            (302, {"Location": "/next"}, ""),
+            (200, {"Content-Type": "text/plain"}, "landed"),
+        ]) as pinned, patch.object(recon, "_emergency_stopped", return_value=False):
+            result = recon._probe(
+                "https://example.test/start",
+                allow=lambda url: url == "https://example.test/next",
+            )
+        self.assertEqual(result, (200, "landed"))
+        self.assertEqual([call.args[0] for call in pinned.call_args_list], [
+            "https://example.test/start", "https://example.test/next"
+        ])
+
     @patch.object(recon, "_pinned_get", return_value=(0, {}, "response exceeded 5 MiB safety limit"))
     @patch.object(recon, "_emergency_stopped", return_value=False)
     def test_get_maps_transport_limit_failure_to_empty_result(self, _stopped, pinned):
