@@ -807,6 +807,56 @@ def _opportunity_details(rows):
         result.append(item)
     return result
 
+def _authorization_policy_preview(policy_url):
+    """Fetch a supported program policy over the hardened HTTPS transport for in-app review."""
+    from html.parser import HTMLParser
+    from cbh.authorization import _fetch_policy_page, _sha256
+
+    if not isinstance(policy_url, str) or not policy_url.strip() or len(policy_url) > 2048:
+        raise ValueError("policy_url must be a supported HTTPS program policy URL")
+
+    class TextExtractor(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.parts = []
+            self.hidden = 0
+
+        def handle_starttag(self, tag, attrs):
+            if tag.lower() in {"script", "style", "noscript", "svg"}:
+                self.hidden += 1
+            elif tag.lower() in {"p", "br", "div", "li", "h1", "h2", "h3", "tr"}:
+                self.parts.append("\\n")
+
+        def handle_endtag(self, tag):
+            if tag.lower() in {"script", "style", "noscript", "svg"} and self.hidden:
+                self.hidden -= 1
+            elif tag.lower() in {"p", "div", "li", "h1", "h2", "h3", "tr"}:
+                self.parts.append("\\n")
+
+        def handle_data(self, data):
+            if not self.hidden and data.strip():
+                self.parts.append(data.strip())
+
+    raw, final_url = _fetch_policy_page(policy_url.strip())
+    decoded = raw.decode("utf-8", errors="replace")
+    extractor = TextExtractor()
+    extractor.feed(decoded)
+    snapshot = re.sub(r"[ \\t]+", " ", " ".join(extractor.parts))
+    snapshot = re.sub(r" *\\n *", "\\n", snapshot).strip()
+    if len(snapshot) < 80:
+        raise ValueError("policy page returned too little readable text; open the official page and provide a readable policy snapshot")
+    if len(snapshot) > 120000:
+        snapshot = snapshot[:120000] + "\\n[Preview truncated at 120,000 characters]"
+    return {
+        "fetched": True,
+        "policy_url": final_url,
+        "policy_snapshot": snapshot,
+        "sha256": _sha256(raw),
+        "bytes": len(raw),
+        "message": "Policy fetched for review. Confirm the current scope, exclusions, and rules yourself before recording authorization.",
+    }
+
+
 def make_handler(token: str):
     class Handler(BaseHTTPRequestHandler):
         server_version = "CBHLocalAPI/1"
@@ -1136,6 +1186,19 @@ def make_handler(token: str):
                         self._send(202, {"started": True})
                 except (ValueError, TypeError) as exc:
                     self._send(400, {"error": str(exc)[:200]})
+                return
+            if route == "/authorization/preview":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length < 1 or length > 4096:
+                        raise ValueError("invalid request size")
+                    data = json.loads(self.rfile.read(length).decode("utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError("JSON body must be an object")
+                    result = _authorization_policy_preview(data.get("policy_url"))
+                    self._send(200, result)
+                except (ValueError, TypeError, UnicodeError, json.JSONDecodeError, OSError, RuntimeError) as exc:
+                    self._send(400, {"error": str(exc)[:240]})
                 return
             if route == "/authorization/record":
                 try:
