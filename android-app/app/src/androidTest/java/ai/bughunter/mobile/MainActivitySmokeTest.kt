@@ -4,7 +4,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 
@@ -27,5 +33,23 @@ class MainActivitySmokeTest {
     fun reportsTabIsReachable() {
         composeRule.onNodeWithText("Reports").performClick()
         composeRule.onNodeWithText("REPORTS & EXPORTS").assertIsDisplayed()
+    }
+
+    @Test
+    fun tokenVaultEncryptsRoundTripsAndClearsToken() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        TokenVault.clear(context)
+        val token = "test-token-that-must-not-be-stored-in-plaintext"
+
+        TokenVault.save(context, token)
+
+        assertEquals(token, TokenVault.load(context))
+        val ciphertext = context.getSharedPreferences("bughunter_secure_connection", 0)
+            .getString("token_ciphertext", null)
+        assertNotNull(ciphertext)
+        assertNotEquals(token, ciphertext)
+
+        TokenVault.clear(context)
+        assertNull(TokenVault.load(context))
     }
 }
