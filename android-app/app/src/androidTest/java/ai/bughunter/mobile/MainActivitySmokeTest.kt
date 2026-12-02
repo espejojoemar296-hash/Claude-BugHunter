@@ -56,6 +56,14 @@ class MainActivitySmokeTest {
         assertEquals(false, keyStore.containsAlias("bughunter_termux_api_aes_gcm_v1"))
     }
     @Test
+    fun termuxBootSetupIsVisibleInSettings() {
+        composeRule.onNodeWithText("Settings").performClick()
+        composeRule.onNodeWithText("CONNECTION SECURITY").assertIsDisplayed()
+        composeRule.onNodeWithText("Enable Termux:Boot startup").assertIsDisplayed()
+        composeRule.onNodeWithText("SAFETY CONTROLS").assertIsDisplayed()
+    }
+
+    @Test
     fun selectedNavigationTabSurvivesActivityRecreation() {
         composeRule.onNodeWithText("Programs").performClick()
         composeRule.onNodeWithText("BOUNTY OPPORTUNITIES").assertIsDisplayed()
