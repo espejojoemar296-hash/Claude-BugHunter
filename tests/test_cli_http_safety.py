@@ -74,6 +74,20 @@ class HttpGetSafetyTests(unittest.TestCase):
         self.assertEqual(result, (200, {"Content-Type": "text/plain"}, "ok"))
         response.close.assert_called_once()
 
+    @patch("cbh.cli.socket.getaddrinfo")
+    def test_dns_mixed_public_and_private_answers_are_rejected(self, getaddrinfo):
+        getaddrinfo.return_value = [
+            (2, 1, 6, "", ("93.184.216.34", 443)),
+            (2, 1, 6, "", ("127.0.0.1", 443)),
+        ]
+        self.assertFalse(cli._public_http_destination("https://example.test/"))
+
+    def test_url_credentials_are_rejected(self):
+        self.assertFalse(cli._public_http_destination("https://user:pass@example.test/"))
+
+    def test_non_http_schemes_are_rejected(self):
+        self.assertFalse(cli._public_http_destination("file:///etc/passwd"))
+
     @patch("cbh.safety.emergency_stop_active", return_value=False)
     def test_explicit_proxy_mode_fails_closed(self, _stop):
         cli._HTTP_OPENER = object()
