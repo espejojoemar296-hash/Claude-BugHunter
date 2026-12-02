@@ -129,13 +129,9 @@ try:
                         if size > MAX_RESPONSE_BYTES:
                             return 0, None, ("", u, {})
                         chunks.append(chunk)
+                    # requests.iter_content transparently decompresses supported
+                    # content encodings, so this cap applies to expanded bytes too.
                     raw = b"".join(chunks)
-                    encoding = (r.headers.get("content-encoding") or "").lower()
-                    if encoding == "gzip":
-                        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as gz:
-                            raw = gz.read(MAX_RESPONSE_BYTES + 1)
-                        if len(raw) > MAX_RESPONSE_BYTES:
-                            return 0, None, ("", u, {})
                     body = raw.decode(r.encoding or "utf-8", "replace")
                     return (r.status_code, r.headers.get("location"),
                             (body, r.url, {k.lower(): v for k, v in r.headers.items()}))
