@@ -9,6 +9,16 @@ from cbh import assessment
 
 
 class AssessmentTests(unittest.TestCase):
+    def test_start_rejects_symlinked_assessment_root(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            real_root = base / "real-project"
+            real_root.mkdir()
+            linked_root = base / "linked-project"
+            linked_root.symlink_to(real_root, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "must not be a symbolic link"):
+                assessment.start(linked_root)
+
     def test_local_scan_saves_redacted_candidates_and_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
