@@ -13,10 +13,9 @@ import os
 import re
 import secrets
 import stat
-import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 VAULT_DIRNAME = ".bughunter-authorization"
 MAX_POLICY_BYTES = 2 * 1024 * 1024
@@ -58,46 +57,52 @@ def _validate_policy_url(value: str):
     return parsed
 
 
-class _HTTPSRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        _validate_policy_url(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
 def _fetch_policy_page(policy_url: str) -> tuple[bytes, str]:
-    """Fetch the current official policy page over verified HTTPS for change detection."""
+    """Fetch current policy over verified HTTPS using the IP-pinned transport."""
     _validate_policy_url(policy_url)
     from cbh.safety import emergency_stop_active
+    from cbh.cli import http_get
     if emergency_stop_active():
         raise AuthorizationError("global emergency stop blocks policy network revalidation")
-    request = urllib.request.Request(
-        policy_url,
-        headers={
-            "User-Agent": "BugHunterAI-Policy-Revalidator/1.0",
-            "Accept": "text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.1",
-            "Cache-Control": "no-cache",
-            "Pragma": "no-cache",
-        },
-    )
-    opener = urllib.request.build_opener(_HTTPSRedirectHandler())
+    headers = {
+        "User-Agent": "BugHunterAI-Policy-Revalidator/1.0",
+        "Accept": "text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.1",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+        "Accept-Encoding": "identity",
+    }
+    current = policy_url
     try:
-        with opener.open(request, timeout=12) as response:
-            final_url = response.geturl()
-            _validate_policy_url(final_url)
-            if response.status != 200:
+        for hop in range(6):
+            _validate_policy_url(current)
+            status, response_headers, body = http_get(
+                current, timeout=12, headers=headers, follow_redirects=False
+            )
+            lowered = {key.lower(): value for key, value in response_headers.items()}
+            location = lowered.get("location")
+            if 300 <= status < 400 and location:
+                if hop >= 5:
+                    raise AuthorizationError("policy page exceeded the redirect limit")
+                current = urljoin(current, location)
+                # Validate the next host BEFORE the transport is allowed to request it.
+                _validate_policy_url(current)
+                continue
+            if status != 200:
                 raise AuthorizationError("current policy page did not return HTTP 200")
-            content_type = response.headers.get_content_type().lower()
+            content_type = (lowered.get("content-type") or "").split(";", 1)[0].strip().lower()
             if content_type not in ("text/html", "application/xhtml+xml", "text/plain", "application/json"):
                 raise AuthorizationError("current policy page returned an unsupported content type")
-            body = response.read(MAX_POLICY_BYTES + 1)
-            if not body or len(body) > MAX_POLICY_BYTES:
+            body_bytes = body.encode("utf-8")
+            if not body_bytes or len(body_bytes) > MAX_POLICY_BYTES:
                 raise AuthorizationError("current policy page is empty or exceeds the size limit")
-            return body, final_url
+            return body_bytes, current
+        raise AuthorizationError("policy page exceeded the redirect limit")
     except AuthorizationError:
         raise
     except Exception as exc:
-        raise AuthorizationError("current program policy could not be revalidated; network activity is blocked") from exc
-
+        raise AuthorizationError(
+            "current program policy could not be revalidated; network activity is blocked"
+        ) from exc
 
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
