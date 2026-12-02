@@ -271,7 +271,7 @@ def _import_selected_program_scope(platform, handle):
         raise ValueError("invalid platform or program handle")
 
     parsed_platform, parsed_handle = si.parse_ref(platform + ":" + handle)
-    data, source_path = si.load_platform(parsed_platform)
+    data, source_path = si.load_platform(parsed_platform, refresh=True)
     record = si.find_program(parsed_platform, data, parsed_handle)
     program = si.program_from_record(parsed_platform, record)
     program.source = "bounty-targets-data"
@@ -802,7 +802,7 @@ def _opportunity_details(rows):
                 details["scope_source"] = "scope details unavailable: " + type(exc).__name__
         else:
             if details["scope_cache"]["status"] != "stale_fallback":
-                details["scope_source"] = "scope data not present in local cache; open the platform page to verify"
+                details["scope_source"] = "scope data is not present in the local cache; refresh program data inside BugHunterAI. Do not test until current scope is available."
         item["details"] = details
         result.append(item)
     return result
