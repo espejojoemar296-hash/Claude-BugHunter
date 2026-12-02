@@ -1398,41 +1398,41 @@ private fun BugHunterScreen() {
                     }
                 },
                 confirmButton = {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { selectedOpportunity = null; selectedOpportunityKey = "" }) { Text("Close") }
-                        TextButton(
-                            // Do not silently disable the action when connection state is stale.
-                            // Let the request run and surface the concrete API/connection error.
-                            enabled = !busy,
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // A full-width primary action avoids the tiny, crowded confirm
+                        // target that previously made selection appear unresponsive.
+                        Button(
                             onClick = {
+                                if (busy) return@Button
                                 if (token.isBlank()) {
                                     status = "No saved Termux connection token. Reconnect to Termux before importing scope."
-                                    return@TextButton
+                                    return@Button
                                 }
-                                selectedProgramName = selected.name + " (" + selected.platform + ")"
                                 busy = true
-                                status = "Importing the published scope for " + selected.name + "…"
+                                status = "Selection tapped. Connecting to Termux to import " + selected.name + "…"
                                 scope.launch {
                                     try {
                                         val requestBody = JSONObject()
                                             .put("platform", selected.platform)
                                             .put("handle", selected.handle)
                                             .toString()
-                                        val result = withContext(Dispatchers.IO) {
-                                            JSONObject(apiPost("/program/select", token, requestBody, 70000))
+                                        val response = withContext(Dispatchers.IO) {
+                                            apiPost("/program/select", token, requestBody, 70000)
                                         }
+                                        val result = JSONObject(response)
                                         if (!result.optBoolean("selected")) {
                                             throw IllegalStateException("Termux did not confirm program selection.")
                                         }
-                                        // Confirm the imported file is visible through the same
-                                        // workspace endpoint used by the Workspace screen.
                                         val workspacePayload = withContext(Dispatchers.IO) {
                                             apiCall("/workspace", token)
                                         }
                                         val workspaceScope = JSONObject(workspacePayload).optJSONObject("scope")
                                             ?: throw IllegalStateException("Workspace did not return scope status.")
                                         if (!workspaceScope.optBoolean("exists")) {
-                                            throw IllegalStateException("The scope import completed, but Workspace cannot see scope.md.")
+                                            throw IllegalStateException("Termux completed selection but Workspace cannot see scope.md.")
                                         }
                                         val importedPreview = workspaceScope.optString("preview")
                                         if (importedPreview.isBlank()) {
@@ -1452,20 +1452,33 @@ private fun BugHunterScreen() {
                                             "Scope " + result.optString("action", "imported") +
                                                 " automatically: " + inRules + " in-scope rule(s), " +
                                                 outRules + " exclusions, " + review +
-                                                " item(s) flagged for review. Confirm the current program policy before any testing; live testing remains blocked."
+                                                " item(s) flagged for review. Verify the policy before any testing; live testing remains blocked."
                                         } else {
-                                            "Program selected, but the imported scope contains no usable in-scope host rules. Default-deny protection remains active; local-only assessment only."
+                                            "Program selected, but no usable in-scope host rules were imported. Default-deny protection remains active."
                                         }
                                     } catch (error: Exception) {
-                                        status = "Could not import program scope: " +
-                                            (error.message ?: "unknown error") +
-                                            ". The program was not marked as scope-ready."
+                                        status = "Program selection failed: " + (error.message ?: "unknown error")
                                     } finally {
                                         busy = false
                                     }
                                 }
-                            }
-                        ) { Text(if (busy) "Importing…" else "Select Program & Import Scope") }
+                            },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (busy) "Importing scope…" else "SELECT PROGRAM & IMPORT SCOPE")
+                        }
+                        OutlinedButton(
+                            onClick = { selectedOpportunity = null; selectedOpportunityKey = "" },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Close") }
+                        Text(
+                            status,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (status.startsWith("Program selection failed") || status.startsWith("No saved"))
+                                MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
             )
