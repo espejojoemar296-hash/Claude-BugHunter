@@ -1437,6 +1437,7 @@ private fun BugHunterScreen() {
                                         selectedProgramName = result.optString("program", selected.name) +
                                             " (" + result.optString("platform", selected.platform) + ")"
                                         activeSection = "Workspace"
+                                        selectedOpportunity = null
                                         status = if (inRules > 0) {
                                             "Scope " + result.optString("action", "imported") +
                                                 " automatically: " + inRules + " in-scope rule(s), " +
