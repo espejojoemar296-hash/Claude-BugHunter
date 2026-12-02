@@ -695,16 +695,29 @@ def load_platform(platform, refresh=False, cache_dir=None, opener=None, log=None
         return json.load(fh), path
 
 
-def _download(url, opener):
+def _download(url, opener=None):
+    """Fetch public scope metadata through the same IP-pinned, bounded transport.
+
+    The legacy opener parameter remains accepted for caller compatibility but
+    is intentionally not used: arbitrary openers can bypass DNS pinning.
+    """
+    from cbh.cli import http_get
     from cbh.safety import emergency_stop_active
     if emergency_stop_active():
         raise RuntimeError("global emergency stop is active; public metadata network refresh is blocked")
-    req = urllib.request.Request(url, headers={"User-Agent": "claude-bughunter-cbh"})
-    with opener(req, timeout=FETCH_TIMEOUT) as resp:
-        body = resp.read(MAX_DOWNLOAD + 1)
-    if len(body) > MAX_DOWNLOAD:
+    status, _headers, body = http_get(
+        url,
+        timeout=FETCH_TIMEOUT,
+        headers={"User-Agent": "claude-bughunter-cbh", "Accept-Encoding": "identity"},
+        follow_redirects=False,
+        max_response_bytes=MAX_DOWNLOAD,
+    )
+    if status != 200:
+        raise RuntimeError(f"public scope metadata request failed (HTTP {status}): {body[:240]}")
+    encoded = body.encode("utf-8")
+    if len(encoded) > MAX_DOWNLOAD:
         raise RuntimeError(f"response larger than {MAX_DOWNLOAD} bytes")
-    return body
+    return encoded
 
 
 # ============================================================
