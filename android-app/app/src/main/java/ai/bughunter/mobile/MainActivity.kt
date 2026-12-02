@@ -850,6 +850,7 @@ private fun BugHunterScreen() {
         }
         busy = true
         scope.launch {
+            var shouldRefresh = false
             try {
                 val body = JSONObject().put("config", configFile).toString()
                 val response = withContext(Dispatchers.IO) {
@@ -857,11 +858,13 @@ private fun BugHunterScreen() {
                 }
                 engagementStatus = "Started: " + configFile
                 status = response
+                shouldRefresh = true
             } catch (error: Exception) {
                 status = error.message ?: "Could not start engagement."
             } finally {
                 busy = false
             }
+            if (shouldRefresh) refresh()
         }
     }
 
@@ -968,32 +971,52 @@ private fun BugHunterScreen() {
             ) {
                 if (activeSection == "Dashboard") {
                 item {
+                    val nextApprovedTarget = approvals.firstOrNull {
+                        it.authorizationStatus == "evidence_valid" && it.scopePreview.isNotBlank()
+                    }
+                    val engagementRunning = engagementStatus.startsWith("Running:") || engagementStatus.startsWith("Started:")
+                    val engagementCompleted = engagementStatus.startsWith("Completed:")
                     val nextSection = when {
                         !connected -> "Dashboard"
-                        opportunities.isEmpty() -> "Programs"
-                        selectedProgramName.isBlank() -> "Programs"
-                        approvals.isEmpty() -> "Workspace"
-                        findings.isEmpty() && evidence.isEmpty() -> "Workspace"
-                        reports.isEmpty() -> "Findings"
-                        else -> "Reports"
+                        opportunities.isEmpty() || selectedProgramName.isBlank() -> "Programs"
+                        approvals.none { it.authorizationStatus == "evidence_valid" && it.scopePreview.isNotBlank() } -> "Workspace"
+                        engagementRunning -> "Workspace"
+                        engagementCompleted -> "Findings"
+                        findings.isNotEmpty() -> "Findings"
+                        reports.isNotEmpty() -> "Reports"
+                        else -> "Workspace"
                     }
                     val nextTitle = when {
                         !connected -> "Connect BugHunterAI"
                         opportunities.isEmpty() -> "Find a bounty program"
                         selectedProgramName.isBlank() -> "Choose a bounty program"
-                        approvals.isEmpty() -> "Review scope and approve a target"
-                        findings.isEmpty() && evidence.isEmpty() -> "Run permitted reconnaissance"
-                        reports.isEmpty() -> "Review and verify findings"
-                        else -> "Review your report draft"
+                        nextApprovedTarget == null -> "Review scope and approve a target"
+                        engagementRunning -> "Reconnaissance is running"
+                        engagementCompleted -> "Review reconnaissance results"
+                        findings.isNotEmpty() -> "Review potential findings"
+                        reports.isNotEmpty() -> "Review your report draft"
+                        else -> "Start permitted reconnaissance"
                     }
                     val nextHelp = when {
                         !connected -> "Connect the local Termux engine first. Your work stays on this device."
-                        opportunities.isEmpty() -> "Discover available programs, then choose one whose published policy you have reviewed."
-                        selectedProgramName.isBlank() -> "Open Programs and select the program you want to work on."
-                        approvals.isEmpty() -> "Open Workspace, check the live program policy, and approve only an explicitly in-scope asset."
-                        findings.isEmpty() && evidence.isEmpty() -> "Open Workspace and start scope reconnaissance for an approved target. Do not test assets outside the policy."
-                        reports.isEmpty() -> "Open Findings to inspect leads, then use Verification to check evidence. A scanner lead is not a confirmed vulnerability."
-                        else -> "Open Reports to review the draft. You must submit it yourself through the program platform."
+                        opportunities.isEmpty() -> "Discover available programs. Then choose a program and check its current official policy."
+                        selectedProgramName.isBlank() -> "Open Programs, choose your program, and select IMPORT SCOPE."
+                        nextApprovedTarget == null -> "Open Workspace. Read the current HackerOne policy, complete the authorization evidence, and approve only an exact in-scope asset."
+                        engagementRunning -> "The approved-target workflow is running. Refresh the connection to check its latest status."
+                        engagementCompleted -> "Reconnaissance has completed. Review its leads in Findings; these are not confirmed vulnerabilities."
+                        findings.isNotEmpty() -> "Inspect each lead, verify evidence, and prepare a report only for a genuine issue."
+                        reports.isNotEmpty() -> "Open Reports to review the draft. You must submit it yourself through HackerOne."
+                        else -> "Run the saved, policy-checked reconnaissance job for the approved target."
+                    }
+                    val nextButton = when {
+                        !connected -> "Connect now"
+                        opportunities.isEmpty() -> "Discover programs"
+                        selectedProgramName.isBlank() -> "Open Programs"
+                        nextApprovedTarget == null -> "Open Workspace"
+                        engagementRunning -> "Refresh status"
+                        engagementCompleted || findings.isNotEmpty() -> "Open Findings"
+                        reports.isNotEmpty() -> "Open Reports"
+                        else -> "Start scope reconnaissance"
                     }
                     Card {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1001,14 +1024,23 @@ private fun BugHunterScreen() {
                             Text(nextTitle, style = MaterialTheme.typography.titleLarge)
                             Text(nextHelp, style = MaterialTheme.typography.bodyMedium)
                             Button(
-                                onClick = { if (!connected) refresh() else activeSection = nextSection },
+                                onClick = {
+                                    when {
+                                        !connected -> refresh()
+                                        opportunities.isEmpty() -> startDiscovery()
+                                        selectedProgramName.isBlank() -> activeSection = "Programs"
+                                        nextApprovedTarget == null -> activeSection = "Workspace"
+                                        engagementRunning -> refresh()
+                                        engagementCompleted || findings.isNotEmpty() -> activeSection = "Findings"
+                                        reports.isNotEmpty() -> activeSection = "Reports"
+                                        else -> startEngagement(nextApprovedTarget.file)
+                                    }
+                                },
                                 enabled = !busy,
                                 modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(if (!connected) "Connect now" else "Open " + nextSection)
-                            }
+                            ) { Text(nextButton) }
                             Text(
-                                "This guide does not submit reports or guarantee rewards. HackerOne remains the official place for policy confirmation, report submission, and payout.",
+                                "Safety: only approved targets can run scope recon. Findings are leads, not confirmed bugs. Report submission and payout remain HackerOne account actions.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
