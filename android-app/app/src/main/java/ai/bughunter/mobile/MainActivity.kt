@@ -1050,12 +1050,19 @@ private fun BugHunterScreen() {
                             Card {
                                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(file.path, style = MaterialTheme.typography.titleSmall)
-                                    Text(file.size.toString() + " bytes", style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        if (file.path.startsWith("/")) {
+                                            file.size.toString() + " bytes · stored outside the app-readable workspace"
+                                        } else {
+                                            file.size.toString() + " bytes"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
                                     Button(
                                         onClick = { openWorkspaceFile(file.path) },
-                                        enabled = connected && !busy,
+                                        enabled = connected && !busy && !file.path.startsWith("/"),
                                         modifier = Modifier.fillMaxWidth()
-                                    ) { Text("Open / export draft") }
+                                    ) { Text(if (file.path.startsWith("/")) "Not available in app" else "Open / export draft") }
                                 }
                             }
                         }
