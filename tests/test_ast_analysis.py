@@ -60,5 +60,39 @@ def handler(cursor, user_id):
         self.assertEqual(analyze_python("x" * 1_500_001), [])
 
 
+    def test_detects_keyword_arguments_at_network_and_file_sinks(self):
+        source = """
+from django.http import HttpRequest
+def handler(request):
+    destination = request.GET.get("url")
+    requests.get(url=destination)
+    filename = request.POST.get("file")
+    open(file=filename)
+"""
+        findings = analyze_python(source)
+        pairs = {(item["category"], item["line"]) for item in findings}
+        self.assertIn(("tainted_ssrf_request", 5), pairs)
+        self.assertIn(("tainted_file_path", 7), pairs)
+
+    def test_detects_fastapi_request_query_params_at_keyword_sinks(self):
+        source = """
+async def handler(request):
+    destination = request.query_params.get("next")
+    httpx.get(url=destination)
+"""
+        findings = analyze_python(source)
+        self.assertEqual(
+            [(item["category"], item["line"]) for item in findings],
+            [("tainted_ssrf_request", 4)],
+        )
+
+    def test_keyword_argument_fixed_values_are_not_tainted(self):
+        source = """
+def handler():
+    requests.get(url="https://example.test/health")
+    open(file="/tmp/fixed.txt")
+"""
+        self.assertEqual(analyze_python(source), [])
+
 if __name__ == "__main__":
     unittest.main()
