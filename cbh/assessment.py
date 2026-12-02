@@ -377,8 +377,15 @@ def _mark_interrupted(root, state):
 
 def start(root_path=None, program=None):
     global _JOB, _THREAD
-    root = Path(root_path or Path.cwd()).expanduser().resolve()
-    if not root.is_dir(): raise ValueError("assessment root must be an existing local directory")
+    raw_root = Path(root_path or Path.cwd()).expanduser()
+    # Do not follow a caller-supplied symlink when choosing the tree to inspect.
+    # The API is loopback-only, but a confused/deceived client must not silently
+    # redirect a local assessment into a different filesystem location.
+    if raw_root.is_symlink():
+        raise ValueError("assessment root must not be a symbolic link")
+    root = raw_root.resolve()
+    if not root.is_dir():
+        raise ValueError("assessment root must be an existing local directory")
     with _LOCK:
         thread_alive = _THREAD is not None and _THREAD.is_alive()
         if _JOB.get("status") in ("running", "queued") and thread_alive:
