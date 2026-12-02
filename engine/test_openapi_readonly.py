@@ -16,6 +16,7 @@ class OpenAPIReadOnlyTests(unittest.TestCase):
         for intrusive, methods in ((False, ["GET"]), (True, ["GET", "POST", "DELETE"])):
             with self.subTest(intrusive=intrusive), \
                  patch.object(recon, "_probe", return_value=(200, json.dumps(spec))), \
+                 patch.object(recon, "_public_destination", return_value=True), \
                  patch.object(recon._OPENER, "open", return_value=Mock(status=401)) as request:
                 items = recon.openapi_recon(scope, log=Mock(), allow_intrusive=intrusive)
                 self.assertEqual({item["method"] for item in items}, {"GET", "POST", "DELETE"})
