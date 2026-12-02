@@ -184,6 +184,39 @@ class LocalApiTests(unittest.TestCase):
                     self.post("/reports/draft", body)
                 self.assertEqual(caught.exception.code, 400)
 
+    def test_ledger_api_persists_and_returns_summary_and_recent_transactions(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "state"
+            with patch("cbh.automation.data_dir", return_value=data):
+                status, created = self.post("/ledger", {
+                    "kind": "income", "amount": 125.50, "currency": "PHP",
+                    "note": "Accepted bounty", "program": "Example Program",
+                })
+                self.assertEqual(status, 201)
+                self.assertTrue(created["created"])
+                status, ledger = self.request("/ledger")
+            self.assertEqual(status, 200)
+            self.assertEqual(ledger["summary"], [{
+                "currency": "PHP", "kind": "income", "total": 125.5, "entries": 1,
+            }])
+            self.assertEqual(len(ledger["transactions"]), 1)
+            self.assertEqual(ledger["transactions"][0]["program"], "Example Program")
+            self.assertEqual(ledger["transactions"][0]["note"], "Accepted bounty")
+
+    def test_ledger_api_rejects_invalid_transactions(self):
+        for body in (
+            {"kind": "other", "amount": 5, "currency": "USD"},
+            {"kind": "income", "amount": -1, "currency": "USD"},
+            {"kind": "expense", "amount": 2, "currency": "US"},
+        ):
+            with self.subTest(body=body):
+                with self.assertRaises(HTTPError) as caught:
+                    self.post("/ledger", body)
+                self.assertEqual(caught.exception.code, 400)
+
     def test_report_export_route_redacts_and_supports_html_json_and_markdown(self):
         import tempfile
         from pathlib import Path
