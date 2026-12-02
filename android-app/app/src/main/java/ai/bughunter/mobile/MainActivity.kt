@@ -1475,6 +1475,11 @@ private fun BugHunterScreen() {
                                         scopePreview = importedPreview
                                         selectedProgramName = result.optString("program", selected.name) +
                                             " (" + result.optString("platform", selected.platform) + ")"
+                                        // Carry the imported program context into the authorization
+                                        // form so the operator does not have to retype known fields.
+                                        scopeFileInput = result.optString("scope_file", "scope.md")
+                                        programIdInput = selected.platform + ":" + selected.handle
+                                        if (selected.url.isNotBlank()) programUrlInput = selected.url
                                         activeSection = "Workspace"
                                         selectedOpportunity = null
                                         selectedOpportunityKey = ""
