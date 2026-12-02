@@ -10,7 +10,7 @@ on:
       - "pyproject.toml"
       - ".github/workflows/runtime-tests.yml"
   push:
-    branches: [main]
+    branches: ["**"]
     paths:
       - "engine/**"
       - "cbh/**"
@@ -20,9 +20,6 @@ on:
       - ".github/workflows/runtime-tests.yml"
   workflow_dispatch:
 
-concurrency:
-  group: runtime-tests-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -31,7 +28,7 @@ jobs:
   offline:
     name: Offline runtime checks (Python ${{ matrix.python }})
     runs-on: ubuntu-22.04   # pin: 3.9 is not in the ubuntu-24.04/26.04 toolcache
-    timeout-minutes: 5
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
