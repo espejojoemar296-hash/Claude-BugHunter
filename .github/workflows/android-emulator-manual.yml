@@ -33,7 +33,7 @@ jobs:
         working-directory: android-app
         run: gradle assembleDebug assembleDebugAndroidTest
       - name: Run Android emulator instrumentation tests
-        timeout-minutes: 25
+        timeout-minutes: 30
         uses: reactivecircus/android-emulator-runner@v2
         env:
           ANDROID_I_WANT_MY_TCG: "yes"
@@ -43,7 +43,8 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048
           # The action launches each script line in its own shell. Keep the
           # working-directory change, test, and diagnostics in one shell line.
           script: |
