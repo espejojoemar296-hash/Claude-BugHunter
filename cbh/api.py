@@ -988,14 +988,13 @@ def make_handler(token: str):
                         raise ValueError("finding file was not found inside the workspace")
                     if resolved.stat().st_size > 256 * 1024:
                         raise ValueError("finding exceeds the 256 KiB triage limit")
-                    from types import SimpleNamespace
-                    from contextlib import redirect_stdout
-                    import io
-                    output = io.StringIO()
-                    from cbh.cli import cmd_triage
-                    with redirect_stdout(output):
-                        exit_code = cmd_triage(SimpleNamespace(finding=str(resolved)))
-                    rendered = output.getvalue()
+                    import subprocess
+                    completed = subprocess.run(
+                        [sys.executable, "-m", "cbh.cli", "triage", str(resolved)],
+                        capture_output=True, text=True, timeout=15, check=False,
+                    )
+                    exit_code = completed.returncode
+                    rendered = re.sub(r"\x1b\[[0-9;]*m", "", completed.stdout + completed.stderr)
                     verdict = "PASS" if exit_code == 0 else "DOWNGRADE" if exit_code == 1 else "KILL"
                     self._send(200, {
                         "path": relative.as_posix(), "exit_code": exit_code,
