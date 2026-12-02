@@ -125,6 +125,8 @@ def _get(url, timeout=20, allow=None):
         if _emergency_stopped():
             return 0, None, ("", u, {})
         code, headers, body = _pinned_get(u, timeout)
+        if not code:
+            return 0, None, ("", u, {})
         lowered = {key.lower(): value for key, value in headers.items()}
         return code, lowered.get("location"), (body, u, lowered)
     return _walk(one, url, allow)
@@ -501,7 +503,7 @@ def prune_inert_params(items, log=print, scope=None):
         if _emergency_stopped():
             return 0, None, (0, "")
         code, _headers, body = _pinned_get(u, timeout)
-        return code, None, (code, body)
+        return code, None, (code, body if code else "")
     return _walk(one, url, allow)
       "/api-docs", "/swagger/v1/swagger.json", "/api/v1/openapi.json"]
 
