@@ -1286,9 +1286,18 @@ private fun BugHunterScreen() {
                             }
                             Button(
                                 onClick = { startEngagement(item.file) },
-                                enabled = connected && !busy && item.scopePreview.isNotBlank(),
+                                enabled = connected && !busy &&
+                                    item.authorizationStatus == "evidence_valid" &&
+                                    item.scopePreview.isNotBlank(),
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("Start scope recon") }
+                            if (item.authorizationStatus != "evidence_valid") {
+                                Text(
+                                    "Recon is locked until current policy evidence is saved and verified.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }
