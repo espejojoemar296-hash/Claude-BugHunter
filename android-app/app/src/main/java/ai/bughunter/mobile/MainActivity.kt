@@ -968,6 +968,54 @@ private fun BugHunterScreen() {
             ) {
                 if (activeSection == "Dashboard") {
                 item {
+                    val nextSection = when {
+                        !connected -> "Dashboard"
+                        opportunities.isEmpty() -> "Programs"
+                        selectedProgramName.isBlank() -> "Programs"
+                        approvals.isEmpty() -> "Workspace"
+                        findings.isEmpty() && evidence.isEmpty() -> "Workspace"
+                        reports.isEmpty() -> "Findings"
+                        else -> "Reports"
+                    }
+                    val nextTitle = when {
+                        !connected -> "Connect BugHunterAI"
+                        opportunities.isEmpty() -> "Find a bounty program"
+                        selectedProgramName.isBlank() -> "Choose a bounty program"
+                        approvals.isEmpty() -> "Review scope and approve a target"
+                        findings.isEmpty() && evidence.isEmpty() -> "Run permitted reconnaissance"
+                        reports.isEmpty() -> "Review and verify findings"
+                        else -> "Review your report draft"
+                    }
+                    val nextHelp = when {
+                        !connected -> "Connect the local Termux engine first. Your work stays on this device."
+                        opportunities.isEmpty() -> "Discover available programs, then choose one whose published policy you have reviewed."
+                        selectedProgramName.isBlank() -> "Open Programs and select the program you want to work on."
+                        approvals.isEmpty() -> "Open Workspace, check the live program policy, and approve only an explicitly in-scope asset."
+                        findings.isEmpty() && evidence.isEmpty() -> "Open Workspace and start scope reconnaissance for an approved target. Do not test assets outside the policy."
+                        reports.isEmpty() -> "Open Findings to inspect leads, then use Verification to check evidence. A scanner lead is not a confirmed vulnerability."
+                        else -> "Open Reports to review the draft. You must submit it yourself through the program platform."
+                    }
+                    Card {
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("START HERE · GUIDED BOUNTY WORKFLOW", style = MaterialTheme.typography.labelLarge)
+                            Text(nextTitle, style = MaterialTheme.typography.titleLarge)
+                            Text(nextHelp, style = MaterialTheme.typography.bodyMedium)
+                            Button(
+                                onClick = { if (!connected) refresh() else activeSection = nextSection },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (!connected) "Connect now" else "Open " + nextSection)
+                            }
+                            Text(
+                                "This guide does not submit reports or guarantee rewards. HackerOne remains the official place for policy confirmation, report submission, and payout.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                item {
                     Card {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("LOCAL ENGINE", style = MaterialTheme.typography.labelLarge)
