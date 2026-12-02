@@ -35,6 +35,7 @@ Or run inline:
 """
 from __future__ import annotations
 import argparse
+import ipaddress
 import datetime
 import json
 import os
@@ -254,15 +255,34 @@ def recon_subdomains_via_subfinder(target: str) -> set[str]:
     return {line.strip().lower() for line in out.splitlines() if line.strip()}
 
 
+def _filter_public_addresses(addresses: Iterable[str]) -> list[str]:
+    """Fail closed if DNS returns any non-global address.
+
+    This prevents authorized public hostnames that resolve to loopback,
+    private, link-local, reserved, or documentation networks from being
+    used as a path into local infrastructure.
+    """
+    normalized = []
+    try:
+        for value in addresses:
+            address = ipaddress.ip_address(value)
+            if not address.is_global:
+                return []
+            normalized.append(address.compressed)
+    except (ValueError, TypeError):
+        return []
+    return sorted(set(normalized))
+
+
 def recon_resolve(host: str) -> list[str]:
-    """Resolve A records using socket.getaddrinfo (stdlib). Avoids the
-    dnsx/httpx segfault issue documented on macOS arm64."""
+    """Resolve IPv4/IPv6 and reject the entire host if any answer is non-public."""
     from cbh.safety import emergency_stop_active
     if emergency_stop_active():
         return []
     try:
-        infos = socket.getaddrinfo(host, None, family=socket.AF_INET)
-        return sorted(set(i[4][0] for i in infos))
+        infos = socket.getaddrinfo(host, None, family=socket.AF_UNSPEC)
+        addresses = [item[4][0] for item in infos]
+        return _filter_public_addresses(addresses)
     except Exception:
         return []
 
