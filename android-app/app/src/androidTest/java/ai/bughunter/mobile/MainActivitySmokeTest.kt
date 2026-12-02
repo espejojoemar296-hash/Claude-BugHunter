@@ -22,4 +22,10 @@ class MainActivitySmokeTest {
             .performScrollTo()
             .assertIsNotEnabled()
     }
+
+    @Test
+    fun reportsTabIsReachable() {
+        composeRule.onNodeWithText("Reports").performClick()
+        composeRule.onNodeWithText("REPORTS & EXPORTS").assertIsDisplayed()
+    }
 }
