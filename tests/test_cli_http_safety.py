@@ -34,7 +34,7 @@ class HttpGetSafetyTests(unittest.TestCase):
         response = Mock()
         response.status = 200
         response.getheaders.return_value = [("Content-Type", "text/plain")]
-        response.read.return_value = b"ok"
+        response.read.side_effect = [b"ok", b""]
         connection = connection_cls.return_value
         connection.getresponse.return_value = response
 
@@ -63,6 +63,22 @@ class HttpGetSafetyTests(unittest.TestCase):
         connection_cls.assert_called_once()
         connection_cls.return_value.close.assert_called_once()
 
+    @patch("cbh.safety.emergency_stop_active", side_effect=[False, False, False, True])
+    @patch("cbh.cli._resolve_public_http_addresses", return_value=["93.184.216.34"])
+    @patch("cbh.cli._PinnedHTTPConnection")
+    def test_emergency_stop_interrupts_streaming_response(self, connection_cls, _resolve, _stop):
+        response = Mock()
+        response.status = 200
+        response.getheaders.return_value = []
+        response.read.return_value = b"partial"
+        connection_cls.return_value.getresponse.return_value = response
+
+        result = cli.http_get("http://example.test/")
+
+        self.assertEqual(result, (0, {}, "emergency stop active"))
+        response.read.assert_called_once_with(64 * 1024)
+        connection_cls.return_value.close.assert_called_once()
+
     @patch("cbh.safety.emergency_stop_active", return_value=False)
     @patch("cbh.cli._resolve_public_http_addresses", return_value=["93.184.216.34"])
     @patch("cbh.cli._PinnedHTTPConnection")
@@ -76,7 +92,7 @@ class HttpGetSafetyTests(unittest.TestCase):
         result = cli.http_get("http://example.test/")
 
         self.assertEqual(result, (0, {}, "response exceeded 5 MiB safety limit"))
-        response.read.assert_called_once_with(cli.MAX_HTTP_RESPONSE_BYTES + 1)
+        response.read.assert_called_once_with(64 * 1024)
         connection_cls.return_value.close.assert_called_once()
 
     @patch("cbh.safety.emergency_stop_active", return_value=False)
@@ -92,7 +108,7 @@ class HttpGetSafetyTests(unittest.TestCase):
         second = Mock()
         second.status = 200
         second.getheaders.return_value = []
-        second.read.return_value = b"ok"
+        second.read.side_effect = [b"ok", b""]
         connection_cls.return_value.getresponse.side_effect = [first, second]
 
         result = cli.http_get(
