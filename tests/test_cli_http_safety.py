@@ -123,6 +123,22 @@ class HttpGetSafetyTests(unittest.TestCase):
         create_connection.assert_called_once_with(("93.184.216.34", 80), 3, None)
         self.assertIs(connection.sock, fake_socket)
 
+    @patch("cbh.cli.socket.create_connection")
+    def test_https_pin_preserves_original_hostname_for_tls_sni(self, create_connection):
+        raw_socket = Mock()
+        tls_socket = Mock()
+        create_connection.return_value = raw_socket
+        connection = cli._PinnedHTTPSConnection("example.test", 443, "93.184.216.34", 4)
+        context = Mock()
+        context.wrap_socket.return_value = tls_socket
+        connection._context = context
+
+        connection.connect()
+
+        create_connection.assert_called_once_with(("93.184.216.34", 443), 4, None)
+        context.wrap_socket.assert_called_once_with(raw_socket, server_hostname="example.test")
+        self.assertIs(connection.sock, tls_socket)
+
     @patch("cbh.safety.emergency_stop_active", return_value=False)
     def test_explicit_proxy_mode_fails_closed(self, _stop):
         cli._HTTP_OPENER = object()
