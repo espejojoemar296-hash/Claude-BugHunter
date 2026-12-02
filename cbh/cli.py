@@ -293,9 +293,19 @@ def http_get(url: str, timeout: int = 5, headers: dict | None = None,
                                        if key.lower() not in ("authorization", "proxy-authorization", "cookie")}
                         current = next_url
                         continue
-                body_bytes = response.read(MAX_HTTP_RESPONSE_BYTES + 1)
-                if len(body_bytes) > MAX_HTTP_RESPONSE_BYTES:
-                    return 0, {}, "response exceeded 5 MiB safety limit"
+                body_chunks = []
+                body_size = 0
+                while True:
+                    if emergency_stop_active():
+                        return 0, {}, "emergency stop active"
+                    chunk = response.read(min(64 * 1024, MAX_HTTP_RESPONSE_BYTES + 1 - body_size))
+                    if not chunk:
+                        break
+                    body_size += len(chunk)
+                    if body_size > MAX_HTTP_RESPONSE_BYTES:
+                        return 0, {}, "response exceeded 5 MiB safety limit"
+                    body_chunks.append(chunk)
+                body_bytes = b"".join(body_chunks)
                 return status, response_headers, body_bytes.decode("utf-8", errors="replace")
             finally:
                 connection.close()
