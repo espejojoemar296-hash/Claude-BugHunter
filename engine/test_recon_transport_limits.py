@@ -1,5 +1,4 @@
 import gzip
-import io
 import unittest
 from unittest.mock import Mock, patch
 
@@ -13,6 +12,7 @@ class ReconTransportLimitTests(unittest.TestCase):
         response.url = "https://example.test/"
         response.headers = headers or {}
         response.encoding = "utf-8"
+        # requests.Response.iter_content yields decoded (decompressed) chunks.
         response.iter_content.return_value = iter(chunks)
         return response
 
@@ -27,10 +27,14 @@ class ReconTransportLimitTests(unittest.TestCase):
 
     @patch.object(recon, "_public_destination", return_value=True)
     @patch.object(recon, "_emergency_stopped", return_value=False)
-    def test_rejects_gzip_expansion_larger_than_limit(self, _stopped, _public):
-        expanded = b"x" * (recon.MAX_RESPONSE_BYTES + 1)
-        compressed = expanded
-        response = self._response([compressed], {"content-encoding": "gzip"})
+    def test_rejects_decompressed_gzip_payload_over_limit(self, _stopped, _public):
+        # Model requests' iter_content contract: gzip wire bytes are expanded
+        # before chunks reach recon._get, so the cap must apply to this payload.
+        wire_payload = gzip.compress(b"x" * (recon.MAX_RESPONSE_BYTES + 1))
+        expanded_payload = gzip.decompress(wire_payload)
+        response = self._response(
+            [expanded_payload], {"content-encoding": "gzip"}
+        )
         with patch.object(recon._SESS, "get", return_value=response):
             body, final, headers = recon._get("https://example.test/")
         self.assertEqual((body, final, headers), ("", "https://example.test/", {}))
