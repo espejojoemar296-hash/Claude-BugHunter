@@ -37,6 +37,10 @@ private data class Opportunity(
     val reward: String, val url: String, val score: Int, val details: String
 )
 private data class LedgerLine(val label: String, val value: String)
+private data class LedgerTransaction(
+    val kind: String, val amount: String, val currency: String,
+    val note: String, val program: String, val createdAt: String
+)
 private data class WorkspaceFile(val path: String, val size: Int)
 private data class AuditFinding(
     val file: String, val line: Int, val category: String, val risk: Int,
@@ -246,6 +250,7 @@ private fun BugHunterScreen() {
     var selectedProgramName by rememberSaveable { mutableStateOf("") }
     var selectedProgramProfile by rememberSaveable { mutableStateOf("") }
     var ledger by remember { mutableStateOf(listOf<LedgerLine>()) }
+    var ledgerTransactions by remember { mutableStateOf(listOf<LedgerTransaction>()) }
     var ledgerAmount by rememberSaveable { mutableStateOf("") }
     var ledgerCurrency by rememberSaveable { mutableStateOf("USD") }
     var ledgerNote by rememberSaveable { mutableStateOf("") }
@@ -538,6 +543,22 @@ private fun BugHunterScreen() {
                         item.optString("total")
                     ))
                 }
+                val transactionArray = ledgerJson.optJSONArray("transactions")
+                val transactionRows = mutableListOf<LedgerTransaction>()
+                if (transactionArray != null) {
+                    for (i in 0 until minOf(transactionArray.length(), 100)) {
+                        val item = transactionArray.optJSONObject(i) ?: continue
+                        transactionRows.add(LedgerTransaction(
+                            item.optString("kind").uppercase(),
+                            item.optString("amount"),
+                            item.optString("currency", "USD"),
+                            item.optString("note"),
+                            item.optString("program"),
+                            item.optString("created_at")
+                        ))
+                    }
+                }
+                ledgerTransactions = transactionRows
                 val workspace = JSONObject(payload[2])
                 val scope = workspace.getJSONObject("scope")
                 scopePreview = if (scope.optBoolean("exists")) {
@@ -1047,6 +1068,7 @@ private fun BugHunterScreen() {
                     Card {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("BOUNTY INCOME & EXPENSES", style = MaterialTheme.typography.titleMedium)
+                            Text("TOTALS BY CURRENCY", style = MaterialTheme.typography.labelLarge)
                             if (ledger.isEmpty()) {
                                 Text("No ledger entries recorded yet.", style = MaterialTheme.typography.bodySmall)
                             } else {
@@ -1055,6 +1077,22 @@ private fun BugHunterScreen() {
                                         Text(line.label)
                                         Text(line.value, style = MaterialTheme.typography.bodyMedium)
                                     }
+                                }
+                            }
+                            Text("RECENT TRANSACTIONS", style = MaterialTheme.typography.labelLarge)
+                            if (ledgerTransactions.isEmpty()) {
+                                Text("No saved transactions yet.", style = MaterialTheme.typography.bodySmall)
+                            } else {
+                                ledgerTransactions.take(10).forEach { entry ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(entry.kind + if (entry.program.isNotBlank()) " · " + entry.program else "")
+                                            Text(entry.currency + " " + entry.amount, style = MaterialTheme.typography.bodyMedium)
+                                        }
+                                        if (entry.note.isNotBlank()) Text(entry.note, style = MaterialTheme.typography.bodySmall)
+                                        if (entry.createdAt.isNotBlank()) Text(entry.createdAt, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    HorizontalDivider()
                                 }
                             }
                             OutlinedTextField(
