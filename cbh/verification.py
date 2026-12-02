@@ -14,14 +14,14 @@ AST_CATEGORIES = {
 # Keep these checks aligned with the candidate rules in cbh.assessment. They
 # independently re-check the current source line; they never execute it.
 _LINE_PATTERNS = {
-    "dynamic_code_execution": re.compile(r"\\b(?:eval|exec)\\s*\\("),
-    "command_execution": re.compile(r"\\b(?:subprocess\\.(?:run|Popen|call)|os\\.system|Runtime\\.getRuntime\\(\\)\\.exec)\\s*\\("),
-    "sql_string_concatenation": re.compile(r"""(?i)(?:execute|rawQuery)\\s*\\(\\s*['"].*(?:\\+|%s|\\.format\\()"""),
-    "weak_tls_verification": re.compile(r"(?i)(?:verify\\s*=\\s*False|trustAllCerts|ALLOW_ALL_HOSTNAME_VERIFIER)"),
-    "debug_mode": re.compile(r"(?i)(?:debug\\s*=\\s*True|DEBUG\\s*=\\s*true)"),
+    "dynamic_code_execution": re.compile(r"\b(?:eval|exec)\s*\("),
+    "command_execution": re.compile(r"\b(?:subprocess\.(?:run|Popen|call)|os\.system|Runtime\.getRuntime\(\)\.exec)\s*\("),
+    "sql_string_concatenation": re.compile(r"""(?i)(?:execute|rawQuery)\s*\(\s*['"].*(?:\+|%s|\.format\()"""),
+    "weak_tls_verification": re.compile(r"(?i)(?:verify\s*=\s*False|trustAllCerts|ALLOW_ALL_HOSTNAME_VERIFIER)"),
+    "debug_mode": re.compile(r"(?i)(?:debug\s*=\s*True|DEBUG\s*=\s*true)"),
     "possible_private_key": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
-    "possible_token_assignment": re.compile(r"""(?i)\\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|password)\\b\\s*[:=]\\s*['"]?([A-Za-z0-9_./+=-]{12,})"""),
-    "possible_aws_access_key": re.compile(r"\\bAKIA[0-9A-Z]{16}\\b"),
+    "possible_token_assignment": re.compile(r"""(?i)\b(?:api[_-]?key|access[_-]?token|client[_-]?secret|password)\b\s*[:=]\s*['"]?([A-Za-z0-9_./+=-]{12,})"""),
+    "possible_aws_access_key": re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
 }
 
 _SYNTHETIC_SOURCE = """
