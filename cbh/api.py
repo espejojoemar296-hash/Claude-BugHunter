@@ -846,7 +846,7 @@ def _authorization_policy_preview(policy_url):
     if len(snapshot) < 80:
         raise ValueError("policy page returned too little readable text; open the official page and provide a readable policy snapshot")
     if len(snapshot) > 120000:
-        snapshot = snapshot[:120000] + "\\n[Preview truncated at 120,000 characters]"
+        snapshot = snapshot[:120000] + "\n[Preview truncated at 120,000 characters]"
     return {
         "fetched": True,
         "policy_url": final_url,
