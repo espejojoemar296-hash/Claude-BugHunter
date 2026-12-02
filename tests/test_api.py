@@ -96,6 +96,33 @@ class LocalApiTests(unittest.TestCase):
                     (root / "scope.md").read_text(encoding="utf-8"),
                 )
 
+    def test_authorization_policy_preview_fetches_and_strips_current_policy_html(self):
+        from cbh.api import _authorization_policy_preview
+
+        html = b"""<html><head><title>Policy</title><script>ignore_me()</script></head>
+        <body><h1>Program Rules</h1><p>Only the listed production web application is eligible.</p>
+        <p>Denial of service and social engineering are prohibited.</p></body></html>"""
+        with patch("cbh.authorization._fetch_policy_page",
+                   return_value=(html, "https://hackerone.com/programs/example")) as fetch:
+            status, payload = self.post("/authorization/preview", {
+                "policy_url": "https://hackerone.com/programs/example"
+            })
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["fetched"])
+        self.assertIn("Program Rules", payload["policy_snapshot"])
+        self.assertIn("Denial of service", payload["policy_snapshot"])
+        self.assertNotIn("ignore_me", payload["policy_snapshot"])
+        self.assertEqual(payload["policy_url"], "https://hackerone.com/programs/example")
+        self.assertEqual(len(payload["sha256"]), 64)
+        fetch.assert_called_once_with("https://hackerone.com/programs/example")
+
+    def test_authorization_policy_preview_rejects_empty_or_invalid_requests(self):
+        for payload in ({}, {"policy_url": ""}, {"policy_url": "http://example.com/policy"}):
+            with self.subTest(payload=payload):
+                with self.assertRaises(HTTPError) as caught:
+                    self.post("/authorization/preview", payload)
+                self.assertEqual(caught.exception.code, 400)
+
     def test_health_requires_token(self):
         self.assertEqual(self.request("/health")[1]["service"], "claude-bughunter")
         req = Request(self.base + "/health")
