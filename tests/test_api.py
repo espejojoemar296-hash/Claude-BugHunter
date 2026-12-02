@@ -111,6 +111,37 @@ class LocalApiTests(unittest.TestCase):
         payload = json.loads(caught.exception.read().decode("utf-8"))
         self.assertEqual(payload["error"], "not_found")
 
+    def test_finding_triage_route_runs_existing_seven_question_gate(self):
+        from pathlib import Path
+        import tempfile
+
+        content = """# Test Finding
+- Target: http://example.com (in scope)
+- Severity: high (impact: critical data leak)
+- Attacker: low-priv session
+- Not duplicate: novel report
+- Proof: GET /api/v1/data HTTP/1.1
+- Evidence: leaked credential
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "findings").mkdir()
+            (root / "findings" / "candidate.md").write_text(content, encoding="utf-8")
+            with patch("cbh.api.Path.cwd", return_value=root):
+                status, payload = self.post("/finding/triage", {"path": "findings/candidate.md"})
+            self.assertEqual(status, 200)
+            self.assertEqual(payload["verdict"], "PASS")
+            self.assertEqual(payload["exit_code"], 0)
+            self.assertIn("Q1", payload["output"])
+            self.assertIn("VERDICT: PASS", payload["output"])
+
+    def test_finding_triage_rejects_paths_outside_workspace(self):
+        for path in ("../outside.md", "reports/report.md", "/tmp/finding.md", "findings/link.txt"):
+            with self.subTest(path=path):
+                with self.assertRaises(HTTPError) as caught:
+                    self.post("/finding/triage", {"path": path})
+                self.assertEqual(caught.exception.code, 400)
+
     def test_report_export_route_redacts_and_supports_html_json_and_markdown(self):
         import tempfile
         from pathlib import Path
