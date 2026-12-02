@@ -1048,11 +1048,12 @@ private fun BugHunterScreen() {
                     }
                 }
                 item {
+                    val checklistEngagementCompleted = engagementStatus.startsWith("Completed:")
                     val workflowSteps = listOf(
                         "Program selected" to selectedProgramName.isNotBlank(),
                         "Scope imported" to (scopePreview.isNotBlank() && !scopePreview.startsWith("No scope.md found")),
                         "Target authorization valid" to approvals.any { it.authorizationStatus == "evidence_valid" },
-                        "Reconnaissance completed" to engagementCompleted,
+                        "Reconnaissance completed" to checklistEngagementCompleted,
                         "Findings available to review" to (findings.isNotEmpty() || auditCandidates.isNotEmpty()),
                         "Report draft saved" to reports.isNotEmpty()
                     )
