@@ -290,6 +290,7 @@ private fun BugHunterScreen() {
     var exportStatus by rememberSaveable { mutableStateOf("") }
     var showAllLocalFindings by rememberSaveable { mutableStateOf(false) }
     var findingSearchQuery by rememberSaveable { mutableStateOf("") }
+    var triageStatus by rememberSaveable { mutableStateOf("No finding has been triaged from the app yet.") }
     val sections = listOf("Dashboard", "Programs", "Workspace", "Findings", "Verification", "Finance", "Reports", "Settings")
     val scope = rememberCoroutineScope()
     val createBackupLauncher = rememberLauncherForActivityResult(
@@ -416,6 +417,26 @@ private fun BugHunterScreen() {
                     connected = false
                     status = "Termux engine unavailable. Reconnecting automatically…"
                 }
+            }
+        }
+    }
+
+    fun runFindingTriage(path: String) {
+        if (!connected || token.isBlank() || busy) return
+        busy = true
+        triageStatus = "Running the 7-question triage gate for " + path + "…"
+        scope.launch {
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    apiPost("/finding/triage", token, JSONObject().put("path", path).toString())
+                }
+                val result = JSONObject(response)
+                triageStatus = result.optString("verdict", "UNKNOWN") + " · " + path + "\n" +
+                    result.optString("output", "No triage details returned.")
+            } catch (error: Exception) {
+                triageStatus = "Triage failed: " + (error.message ?: "unknown error")
+            } finally {
+                busy = false
             }
         }
     }
@@ -1160,7 +1181,19 @@ private fun BugHunterScreen() {
                 item { Text("WORKSPACE FILES", style = MaterialTheme.typography.titleMedium) }
                 if (findings.isEmpty()) item { Text("No additional files in findings/.") }
                 else items(findings) { file ->
-                    TextButton(onClick = { openWorkspaceFile(file.path) }) { Text(file.path + " · " + file.size + " bytes") }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { openWorkspaceFile(file.path) }) { Text(file.path + " · " + file.size + " bytes") }
+                        if (file.path.endsWith(".md", ignoreCase = true)) {
+                            OutlinedButton(
+                                onClick = { runFindingTriage(file.path) },
+                                enabled = connected && !busy
+                            ) { Text("Run 7-question triage") }
+                        }
+                    }
+                }
+                item {
+                    Text("FINDING TRIAGE", style = MaterialTheme.typography.titleMedium)
+                    Text(triageStatus, style = MaterialTheme.typography.bodySmall)
                 }
 
                 item { Text("EVIDENCE", style = MaterialTheme.typography.titleMedium) }
