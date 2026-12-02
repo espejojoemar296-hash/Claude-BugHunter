@@ -55,7 +55,16 @@ internal object TokenVault {
 
     @Synchronized
     fun clear(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        val cleared = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        if (!cleared) throw IllegalStateException("Could not clear saved API token")
+        // Remove the non-exportable key as well, so a forgotten token cannot be
+        // decrypted later and an invalidated key cannot poison the next pairing.
+        runCatching {
+            KeyStore.getInstance("AndroidKeyStore").apply {
+                load(null)
+                if (containsAlias(KEY_ALIAS)) deleteEntry(KEY_ALIAS)
+            }
+        }
     }
 
     private fun getOrCreateKey(): SecretKey {
