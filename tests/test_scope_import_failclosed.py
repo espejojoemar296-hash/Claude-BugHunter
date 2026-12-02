@@ -55,10 +55,16 @@ class OutOfScopeFailClosed(unittest.TestCase):
 class EmergencyStopNetworkTests(unittest.TestCase):
     def test_metadata_download_is_blocked_when_emergency_stop_is_active(self):
         with patch("cbh.safety.emergency_stop_active", return_value=True):
-            with patch.object(si.urllib.request, "urlopen") as opener:
+            with patch("cbh.cli.http_get") as transport:
                 with self.assertRaisesRegex(RuntimeError, "emergency stop"):
-                    si._download("https://example.test/metadata.json", opener)
-        opener.assert_not_called()
+                    si._download("https://raw.githubusercontent.com/example/metadata.json")
+        transport.assert_not_called()
+
+    def test_metadata_download_uses_pinned_transport_and_large_but_bounded_limit(self):
+        with patch("cbh.cli.http_get", return_value=(200, {}, "[]")) as transport:
+            self.assertEqual(si._download("https://raw.githubusercontent.com/example/metadata.json"), b"[]")
+        self.assertEqual(transport.call_args.kwargs["max_response_bytes"], si.MAX_DOWNLOAD)
+        self.assertFalse(transport.call_args.kwargs["follow_redirects"])
 
 
 
