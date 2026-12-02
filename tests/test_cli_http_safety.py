@@ -112,5 +112,5 @@ class HttpGetSafetyTests(unittest.TestCase):
         self.assertEqual(cli._resolve_public_http_addresses("file:///etc/passwd"), [])
 
 
-if __unittest__ == "__main__":
+if __name__ == "__main__":
     unittest.main()
