@@ -474,7 +474,16 @@ private fun BugHunterScreen() {
                 reportDraftStatus = "Draft saved: " + draftPath +
                     "\\nReview the contents and current program policy before submission. Nothing was submitted."
             } catch (error: Exception) {
-                reportDraftStatus = "Report draft failed: " + (error.message ?: "unknown error")
+                val detail = error.message ?: "unknown error"
+                val body = detail.substringAfter(": ", "")
+                val apiError = runCatching { JSONObject(body) }.getOrNull()
+                val verdict = apiError?.optString("verdict").orEmpty()
+                reportDraftStatus = if (verdict.isNotBlank()) {
+                    "Report blocked by triage: " + verdict + "\\n" +
+                        apiError?.optString("triage_output").orEmpty()
+                } else {
+                    "Report draft failed: " + detail
+                }
             } finally {
                 busy = false
             }
