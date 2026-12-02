@@ -103,7 +103,8 @@ class AuthSweepRedirectTests(unittest.TestCase):
 
     def test_302_to_login_is_enforcement_not_bypass(self):
         spec = {"security": [{"s": []}], "paths": {"/secure": {"get": {}}}}
-        broken = recon.auth_enforcement_sweep(spec, self.base, log=lambda *a, **k: None)
+        with patch.object(recon, "_public_destination", return_value=True):
+            broken = recon.auth_enforcement_sweep(spec, self.base, log=lambda *a, **k: None)
         self.assertEqual(broken, [], "a 302 to /login was graded as broken auth")
 
 
@@ -185,6 +186,17 @@ class PublicDestinationTests(unittest.TestCase):
     def test_rejects_non_http_and_credential_urls(self):
         self.assertFalse(recon._public_destination("file:///etc/passwd"))
         self.assertFalse(recon._public_destination("https://user:pass@example.test/"))
+
+
+    def test_auth_sweep_skips_non_public_destination_before_request(self):
+        spec = {"security": [{"s": []}], "paths": {"/secure": {"get": {}}}}
+        with patch.object(recon, "_public_destination", return_value=False):
+            with patch.object(recon._OPENER, "open") as open_request:
+                result = recon.auth_enforcement_sweep(
+                    spec, "https://example.test", log=lambda *a, **k: None
+                )
+        self.assertEqual(result, [])
+        open_request.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()
