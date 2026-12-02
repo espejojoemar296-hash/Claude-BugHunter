@@ -61,12 +61,23 @@ class _Analyzer(ast.NodeVisitor):
         self.scopes = [set()]
         self.findings = []
         self.seen = set()
+        self.request_roots = {"request", "req", "flask.request"}
 
     def _source(self, node):
         name = _call_name(node.func) if isinstance(node, ast.Call) else _call_name(node)
         if name in ("input", "builtins.input"):
             return True
-        return any(name == prefix or name.startswith(prefix + ".") for prefix in _SOURCE_PREFIXES)
+        if any(name == prefix or name.startswith(prefix + ".") for prefix in _SOURCE_PREFIXES):
+            return True
+        for root in self.request_roots:
+            if name == root:
+                return True
+            if name.startswith(root + "."):
+                attribute = name[len(root) + 1:].split(".", 1)[0]
+                if attribute in {"args", "form", "json", "values", "headers", "cookies", "get_json",
+                                 "GET", "POST", "body", "data", "query_params", "path_params"}:
+                    return True
+        return False
 
     def _tainted(self, node):
         if node is None:
@@ -102,6 +113,13 @@ class _Analyzer(ast.NodeVisitor):
             "guidance": _SINK_GUIDANCE[category],
             "confidence": "static_taint_candidate" if category.startswith("tainted_") else "static_pattern_candidate",
         })
+
+    def visit_ImportFrom(self, node):
+        if node.module in ("flask", "flask.globals"):
+            for alias in node.names:
+                if alias.name == "request":
+                    self.request_roots.add(alias.asname or alias.name)
+        self.generic_visit(node)
 
     def visit_FunctionDef(self, node):
         self.scopes.append(set())
