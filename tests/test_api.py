@@ -169,7 +169,7 @@ class LocalApiTests(unittest.TestCase):
             self.assertTrue(draft.is_file())
             rendered = draft.read_text(encoding="utf-8")
             self.assertIn("Bug type (VRT)", rendered)
-            self.assertIn("Human review is required", payload["message"])
+            self.assertIn("Human review and program-policy checks are required", payload["message"])
 
     def test_report_draft_route_rejects_unsafe_paths_and_platforms(self):
         for body in (
