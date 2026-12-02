@@ -825,13 +825,13 @@ def _authorization_policy_preview(policy_url):
             if tag.lower() in {"script", "style", "noscript", "svg"}:
                 self.hidden += 1
             elif tag.lower() in {"p", "br", "div", "li", "h1", "h2", "h3", "tr"}:
-                self.parts.append("\\n")
+                self.parts.append("\n")
 
         def handle_endtag(self, tag):
             if tag.lower() in {"script", "style", "noscript", "svg"} and self.hidden:
                 self.hidden -= 1
             elif tag.lower() in {"p", "div", "li", "h1", "h2", "h3", "tr"}:
-                self.parts.append("\\n")
+                self.parts.append("\n")
 
         def handle_data(self, data):
             if not self.hidden and data.strip():
@@ -841,8 +841,8 @@ def _authorization_policy_preview(policy_url):
     decoded = raw.decode("utf-8", errors="replace")
     extractor = TextExtractor()
     extractor.feed(decoded)
-    snapshot = re.sub(r"[ \\t]+", " ", " ".join(extractor.parts))
-    snapshot = re.sub(r" *\\n *", "\\n", snapshot).strip()
+    snapshot = re.sub(r"[ \t]+", " ", " ".join(extractor.parts))
+    snapshot = re.sub(r" *\n *", "\n", snapshot).strip()
     if len(snapshot) < 80:
         raise ValueError("policy page returned too little readable text; open the official page and provide a readable policy snapshot")
     if len(snapshot) > 120000:
