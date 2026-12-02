@@ -27,7 +27,7 @@ _RULES = [
     ("command_execution", re.compile(r"\b(?:subprocess\.(?:run|Popen|call)|os\.system|Runtime\.getRuntime\(\)\.exec)\s*\("), "Review command construction and argument handling."),
     ("sql_string_concatenation", re.compile(r"(?i)(?:execute|rawQuery)\s*\(\s*['\"].*(?:\+|%s|\.format\()"), "Review whether SQL is parameterized."),
     ("weak_tls_verification", re.compile(r"(?i)(?:verify\s*=\s*False|trustAllCerts|ALLOW_ALL_HOSTNAME_VERIFIER)"), "Review disabled TLS certificate or hostname verification."),
-    ("debug_mode", re.compile(r"(?i)(?:debug\s*=\s*True|DEBUG\s*=\s*true)"), "Ensure debug mode is disabled in production."),,
+    ("debug_mode", re.compile(r"(?i)(?:debug\s*=\s*True|DEBUG\s*=\s*true)"), "Ensure debug mode is disabled in production."),
     ("unsafe_pickle_load", re.compile(r"\b(?:pickle|cPickle)\.(?:load|loads)\s*\("), "Never deserialize untrusted pickle data; use a safe data format."),
     ("unsafe_yaml_load", re.compile(r"\byaml\.load\s*\((?![^)\n]*\bLoader\s*=\s*(?:yaml\.)?SafeLoader)"), "Use yaml.safe_load or SafeLoader for untrusted YAML."),
     ("weak_jwt_verification", re.compile(r"(?i)jwt\.decode\s*\([^\n]*verify_signature\s*=\s*False"), "Require JWT signature verification and validate issuer, audience, expiry, and algorithm."),
