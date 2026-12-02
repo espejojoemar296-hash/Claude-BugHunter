@@ -1045,6 +1045,21 @@ def make_handler(token: str):
                     output_path = reports_dir / filename
                     if output_path.exists() or output_path.is_symlink():
                         raise ValueError("report destination already exists; retry in a moment")
+                    triage = subprocess.run(
+                        [sys.executable, "-m", "cbh.cli", "triage", str(resolved)],
+                        cwd=str(root), capture_output=True, text=True,
+                        timeout=15, check=False,
+                    )
+                    triage_output = re.sub(r"\\x1b\\[[0-9;]*m", "", triage.stdout + triage.stderr).strip()
+                    if triage.returncode != 0:
+                        verdict_match = re.search(r"VERDICT:\\s*(PASS|DOWNGRADE|KILL)", triage_output)
+                        verdict = verdict_match.group(1) if verdict_match else "UNKNOWN"
+                        self._send(409, {
+                            "error": "report drafting blocked by the 7-question triage gate",
+                            "verdict": verdict, "triage_output": triage_output[:4000],
+                            "message": "Address the triage findings and rerun triage. No report draft was created.",
+                        })
+                        return
                     completed = subprocess.run(
                         [sys.executable, "-m", "cbh.cli", "report", str(resolved),
                          "--platform", platform, "--format", "markdown",
