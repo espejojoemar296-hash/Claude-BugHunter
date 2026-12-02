@@ -444,57 +444,14 @@ def _katana_urls(scope, log, depth=2, timeout=150):
 
 
 def _probe(url, timeout=12, allow=None):
-    """Bounded GET returning (status_code, body); redirects are checked per hop.
-
-    Uses the same public-destination and emergency-stop gates as _get. No curl
-    subprocess is allowed here because it would bypass those controls.
-    """
+    """Bounded GET returning (status_code, body); every hop uses pinned transport."""
     def one(u):
-        if _emergency_stopped() or not _public_destination(u):
+        if _emergency_stopped():
             return 0, None, (0, "")
-        try:
-            try:
-                session = _SESS
-            except NameError:  # stdlib-only installation
-                request = urllib.request.Request(u, headers={"User-Agent": _UA})
-                try:
-                    response = _OPENER.open(request, timeout=timeout)
-                except urllib.error.HTTPError as error:
-                    response = error
-                try:
-                    data = response.read(MAX_RESPONSE_BYTES + 1)
-                    if len(data) > MAX_RESPONSE_BYTES:
-                        return 0, None, (0, "")
-                    code = getattr(response, "status", getattr(response, "code", 0))
-                    location = response.headers.get("Location")
-                    body = data.decode("utf-8", "replace")
-                    return code, location, (code, body)
-                finally:
-                    response.close()
-
-            response = session.get(
-                u, timeout=timeout, allow_redirects=False, stream=True
-            )
-            try:
-                chunks, size = [], 0
-                for chunk in response.iter_content(chunk_size=65536):
-                    if _emergency_stopped():
-                        return 0, None, (0, "")
-                    if not chunk:
-                        continue
-                    size += len(chunk)
-                    if size > MAX_RESPONSE_BYTES:
-                        return 0, None, (0, "")
-                    chunks.append(chunk)
-                body = b"".join(chunks).decode(response.encoding or "utf-8", "replace")
-                return (response.status_code, response.headers.get("location"),
-                        (response.status_code, body))
-            finally:
-                response.close()
-        except Exception:
-            return 0, None, (0, "")
+        code, headers, body = _pinned_get(u, timeout)
+        lowered = {key.lower(): value for key, value in headers.items()}
+        return code, lowered.get("location"), (code, body if code else "")
     return _walk(one, url, allow)
-
 
 def prune_inert_params(items, log=print, scope=None):
     """Drop param items whose ENDPOINT is dead (>=400def _probe(url, timeout=12, allow=None):
@@ -536,23 +493,22 @@ def classes_for_openapi(path, method, op, secured):
 
 def auth_enforcement_sweep(spec, base, log=print, junk="zzz-pentest-nonexistent-00000",
                            *, allow_intrusive=False):
-    """Probe declared-secured operations unauthenticated. By default, probe only GET.
-    Report responses that reach the handler or request validation without authentication.
+    """Probe declared-secured GET operations only, using the IP-pinned transport.
+
+    Write operations are always skipped. The legacy allow_intrusive argument is
+    accepted for caller compatibility but cannot enable non-GET network traffic.
     """
-    import urllib.request
-    import urllib.error
     import time
-    # A global `security: []` means "no auth for the whole API" — treat as NOT secured
-    # (mirror the op-level `!= []` check below), else public ops are wrongly swept as broken-auth.
     glob = spec.get("security") not in (None, [])
     broken, n, skipped_writes = [], 0, 0
     for path, methods in spec.get("paths", {}).items():
-        for m, op in methods.items():
-            if m not in ("get", "post", "put", "patch", "delete"):
+        for method, op in methods.items():
+            method = method.lower()
+            if method not in ("get", "post", "put", "patch", "delete"):
                 continue
             if not (("security" in op and op["security"] != []) or ("security" not in op and glob)):
                 continue
-            if m != "get" and not allow_intrusive:
+            if method != "get":
                 skipped_writes += 1
                 continue
             url = base + path
@@ -560,42 +516,26 @@ def auth_enforcement_sweep(spec, base, log=print, junk="zzz-pentest-nonexistent-
                 if pp.get("in") == "path":
                     url = url.replace("{%s}" % pp["name"], junk)
             url = url.replace("{", "").replace("}", "")
-            q = [f"{pp['name']}={junk}" for pp in op.get("parameters", [])
-                 if pp.get("in") == "query" and pp.get("required")]
-            if q:
-                url += ("&" if "?" in url else "?") + "&".join(q)
-            data = b"{}" if m in ("post", "put", "patch") else None
-            req = urllib.request.Request(url, data=data, method=m.upper(),
-                                         headers={"Accept": "application/json", "Content-Type": "application/json"})
+            query = [f"{pp['name']}={junk}" for pp in op.get("parameters", [])
+                     if pp.get("in") == "query" and pp.get("required")]
+            if query:
+                url += ("&" if "?" in url else "?") + "&".join(query)
             if _emergency_stopped():
                 log("auth-sweep: emergency stop active — remaining probes skipped")
                 return broken
-            if not _public_destination(url):
-                log(f"auth-sweep: skipped non-public or unresolvable destination: {url}")
-                continue
-            response = None
-            try:
-                try:
-                    response = _OPENER.open(req, timeout=10)  # no-redirect: a 302 to /login grades as itself
-                except urllib.error.HTTPError as e:
-                    response = e
-                code = getattr(response, "status", getattr(response, "code", 0))
-            except Exception:
-                code = 0
-            finally:
-                if response is not None:
-                    response.close()
+            code, _headers, _body = _pinned_get(url, 10)
             n += 1
-            if code in (200, 201, 202, 204, 422):     # reached the handler/validation unauth = NOT enforced
+            if code in (200, 201, 202, 204, 422):
                 broken.append({"url": url, "param": "", "vuln_class": "auth-bypass", "source": "auth-sweep",
-                               "note": f"{m.upper()} {path} -> {code} UNAUTH (declared-secured, NOT enforced)"})
+                               "note": f"GET {path} -> {code} UNAUTH (declared-secured, NOT enforced)"})
             time.sleep(0.03)
     if skipped_writes:
-        log(f"auth-sweep: skipped {skipped_writes} declared-secured write operation(s) in read-only mode")
+        log(f"auth-sweep: skipped {skipped_writes} declared-secured write operation(s); "
+            "non-GET probes remain disabled")
     if broken:
-        log(f"auth-sweep: ⚠ {len(broken)}/{n} declared-secured op(s) NOT auth-enforced (BROKEN function-level auth)")
+        log(f"auth-sweep: ⚠ {len(broken)}/{n} declared-secured GET op(s) NOT auth-enforced")
     else:
-        log(f"auth-sweep: {n}/{n} declared-secured op(s) correctly enforce auth (401/403) — verified")
+        log(f"auth-sweep: {n}/{n} declared-secured GET op(s) checked")
     return broken
 
 
