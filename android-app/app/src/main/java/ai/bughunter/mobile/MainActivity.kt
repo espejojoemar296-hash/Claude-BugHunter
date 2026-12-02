@@ -90,7 +90,7 @@ private fun parseAssessmentHistory(payload: String): List<AssessmentHistoryItem>
 }
 
 private fun formatOpportunityDetails(item: JSONObject): String {
-    val details = item.optJSONObject("details") ?: return "Published scope details are not available in the local cache. Open the program page and verify scope before testing."
+    val details = item.optJSONObject("details") ?: return "Published scope details are not available in the local cache. In BugHunterAI, use Discover / refresh and reopen this program. Do not test until current scope is loaded and authorization is confirmed."
     val sections = listOf(
         "IN SCOPE" to "in_scope",
         "OUT OF SCOPE" to "out_of_scope",
