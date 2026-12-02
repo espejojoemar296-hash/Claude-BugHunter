@@ -32,7 +32,7 @@ class ReconRedirectTests(unittest.TestCase):
                 # The local HTTP server is a test fixture, not a target. Permit
                 # this address only inside this test so the production public-IP
                 # guard remains unchanged.
-                with patch.object(cli, "_public_http_destination", return_value=True):
+                with patch.object(cli, "_resolve_public_http_addresses", return_value=["127.0.0.1"]):
                     with patch.object(cli, "_HTTP_OPENER", None):
                         code, headers, _ = cli.http_get(url, follow_redirects=False)
                         self.assertEqual(code, 302)
