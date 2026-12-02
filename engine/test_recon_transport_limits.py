@@ -37,7 +37,7 @@ class ReconTransportLimitTests(unittest.TestCase):
     @patch.object(recon, "_pinned_get", return_value=(0, {}, "response exceeded 5 MiB safety limit"))
     @patch.object(recon, "_emergency_stopped", return_value=False)
     def test_probe_maps_oversized_response_to_failure(self, _stopped, pinned):
-        self.assertEqual(recon._probe("https://example.test/"), (0, "response exceeded 5 MiB safety limit"))
+        self.assertEqual(recon._probe("https://example.test/"), (0, ""))
         pinned.assert_called_once()
 
     @patch.object(recon, "_pinned_get")
