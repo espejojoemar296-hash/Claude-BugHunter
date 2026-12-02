@@ -110,45 +110,97 @@ def _persist(root, state):
     _atomic_json(root / ".bughunter-assessments" / state["id"] / "state.json", state)
 
 def _scan(root, aid):
+    """Run a bounded local scan, checkpointing each completed file for safe resume."""
+    if not isinstance(aid, str) or not aid or Path(aid).name != aid or aid in (".", ".."):
+        raise ValueError("invalid assessment id")
     findings, scanned, skipped, total = [], 0, 0, 0
     deadline = time.monotonic() + _MAX_SCAN_SECONDS
     timed_out = False
-    evidence = root / ".bughunter-assessments" / aid / "evidence"
+    assessment_dir = root / ".bughunter-assessments" / aid
+    if assessment_dir.is_symlink():
+        raise ValueError("assessment directory must not be a symbolic link")
+    assessment_dir.mkdir(parents=True, exist_ok=True)
+    evidence = assessment_dir / "evidence"
     evidence.mkdir(parents=True, exist_ok=True)
+    checkpoint = assessment_dir / "scan-checkpoint.json"
+    processed = set()
+    if checkpoint.is_symlink():
+        raise ValueError("scan checkpoint must not be a symbolic link")
+    if checkpoint.is_file():
+        try:
+            saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+            if isinstance(saved, dict) and saved.get("assessment_id") == aid:
+                processed = set(x for x in saved.get("processed", []) if isinstance(x, str))
+                findings = [x for x in saved.get("findings", []) if isinstance(x, dict)][:1000]
+                scanned = max(0, int(saved.get("files_scanned", 0)))
+                skipped = max(0, int(saved.get("files_skipped", 0)))
+                total = max(0, int(saved.get("bytes_scanned", 0)))
+        except (OSError, ValueError, TypeError):
+            raise ValueError("scan checkpoint is unreadable; refusing an unsafe resume")
+
+    def save_checkpoint():
+        _atomic_json(checkpoint, {
+            "assessment_id": aid,
+            "processed": sorted(processed),
+            "files_scanned": scanned,
+            "files_skipped": skipped,
+            "bytes_scanned": total,
+            "findings": findings[:1000],
+        })
+
     for current, dirs, files in os.walk(root):
         if _STOP.is_set(): break
         if time.monotonic() >= deadline:
             timed_out = True
             break
-        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS and not d.startswith(".") and not (Path(current) / d).is_symlink()]
-        for name in files:
+        dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS and not d.startswith(".")
+                         and not (Path(current) / d).is_symlink())
+        for name in sorted(files):
             if _STOP.is_set(): break
             if time.monotonic() >= deadline:
                 timed_out = True
                 break
             path = Path(current) / name
-            if path.is_symlink() or (path.suffix.lower() not in (_TEXT_EXTS | _DOC_EXTS) and not path.name.lower().startswith(".env") and path.name.lower() not in ("dockerfile", "makefile")): continue
+            if path.is_symlink() or (path.suffix.lower() not in (_TEXT_EXTS | _DOC_EXTS)
+                    and not path.name.lower().startswith(".env")
+                    and path.name.lower() not in ("dockerfile", "makefile")):
+                continue
+            try:
+                rel = path.relative_to(root).as_posix()
+            except ValueError:
+                continue
+            if rel in processed:
+                continue
             try:
                 size = path.stat().st_size
                 if size > _MAX_FILE_BYTES or total + size > _MAX_TOTAL_BYTES:
                     skipped += 1
+                    processed.add(rel)
+                    save_checkpoint()
                     continue
                 text = _read_document(path)
                 total += size
                 scanned += 1
-                rel = path.relative_to(root).as_posix()
                 for number, line in enumerate(text.splitlines(), 1):
+                    if _STOP.is_set():
+                        break
                     if time.monotonic() >= deadline:
                         timed_out = True
                         break
                     for category, pattern, guidance in _RULES:
                         if pattern.search(line):
-                            item = {"path": rel, "line": number, "category": category, "severity": "review", "status": "CANDIDATE_NOT_CONFIRMED", "snippet": _redact(line.strip()), "guidance": guidance}
+                            item = {"path": rel, "line": number, "category": category,
+                                    "severity": "review", "status": "CANDIDATE_NOT_CONFIRMED",
+                                    "snippet": _redact(line.strip()), "guidance": guidance}
                             item["deduplication_key"] = _key(item)
                             findings.append(item)
                     for category, pattern in _SECRET_PATTERNS:
                         if pattern.search(line):
-                            item = {"path": rel, "line": number, "category": "possible_" + category, "severity": "sensitive", "status": "REDACTED_CANDIDATE", "snippet": "[POTENTIAL SECRET REDACTED]", "guidance": "Confirm privately and rotate if exposed; never copy the value into a report."}
+                            item = {"path": rel, "line": number,
+                                    "category": "possible_" + category, "severity": "sensitive",
+                                    "status": "REDACTED_CANDIDATE",
+                                    "snippet": "[POTENTIAL SECRET REDACTED]",
+                                    "guidance": "Confirm privately and rotate if exposed; never copy the value into a report."}
                             item["deduplication_key"] = _key(item)
                             findings.append(item)
                     if len(findings) >= 1000: break
@@ -156,22 +208,18 @@ def _scan(root, aid):
                     from cbh.ast_analysis import analyze_python
                     for candidate in analyze_python(text):
                         item = {
-                            "path": rel,
-                            "line": candidate["line"],
-                            "category": candidate["category"],
-                            "severity": "review",
-                            "status": "CANDIDATE_NOT_CONFIRMED",
-                            "snippet": _redact(candidate["snippet"]),
-                            "guidance": candidate["guidance"],
-                            "trace": candidate["trace"],
-                            "confidence": candidate["confidence"],
+                            "path": rel, "line": candidate["line"], "category": candidate["category"],
+                            "severity": "review", "status": "CANDIDATE_NOT_CONFIRMED",
+                            "snippet": _redact(candidate["snippet"]), "guidance": candidate["guidance"],
+                            "trace": candidate["trace"], "confidence": candidate["confidence"],
                         }
                         item["deduplication_key"] = _key(item)
                         findings.append(item)
-                        if len(findings) >= 1000:
-                            break
+                        if len(findings) >= 1000: break
             except (OSError, UnicodeError, zipfile.BadZipFile, KeyError, ValueError, ElementTree.ParseError):
                 skipped += 1
+            processed.add(rel)
+            save_checkpoint()
             if timed_out or scanned >= _MAX_FILES or len(findings) >= 1000: break
         if timed_out or scanned >= _MAX_FILES or len(findings) >= 1000: break
     unique = {}
@@ -179,6 +227,7 @@ def _scan(root, aid):
     findings = [_triage(item) for item in unique.values()]
     findings.sort(key=lambda item: (-item["risk_score"], item["path"], item["line"], item["category"]))
     _atomic_json(evidence / "findings.json", findings)
+    save_checkpoint()
     return {"files_scanned": scanned, "files_skipped": skipped, "bytes_scanned": total,
             "time_limit_reached": timed_out, "findings": findings}
 
@@ -301,9 +350,10 @@ def _mark_interrupted(root, state):
     recovered = dict(state)
     recovered.update(
         status="interrupted",
+        previous_phase=state.get("phase", "local_scan"),
         phase="interrupted",
         interrupted_at=int(time.time()),
-        stop_reason="The Termux/API process ended before completion. Start a new local assessment to rerun safely from the beginning.",
+        stop_reason="The Termux/API process ended. Completed local scan files are checkpointed and can be resumed.",
     )
     _persist(root, recovered)
     return recovered
@@ -320,12 +370,30 @@ def start(root_path=None, program=None):
         if _JOB.get("status") in ("running", "queued") and not thread_alive:
             previous_root = Path(_JOB.get("root") or root).expanduser().resolve()
             _JOB = _mark_interrupted(previous_root, _JOB)
-        elif _JOB.get("status") == "idle":
-            previous = _latest_state(root)
-            if previous and previous.get("status") in ("running", "queued"):
-                _mark_interrupted(root, previous)
+        previous = _latest_state(root)
+        checkpoint_state = None
+        if previous and previous.get("status") == "interrupted":
+            checkpoint = root / ".bughunter-assessments" / str(previous.get("id", "")) / "scan-checkpoint.json"
+            if (not checkpoint.is_symlink() and checkpoint.is_file()
+                    and checkpoint.parent.parent.resolve() == (root / ".bughunter-assessments").resolve()):
+                checkpoint_state = previous
         _STOP.clear()
-        state = {"id": uuid.uuid4().hex, "status": "queued", "phase": "queued", "created_at": int(time.time()), "root": str(root), "mode": "local_only", "program_label": str(program or "")[:120], "policy_gate": "NOT_VERIFIED", "network_testing": "BLOCKED", "report_submission": "MANUAL_ONLY", "stop_reason": ""}
+        if checkpoint_state is not None:
+            state = dict(checkpoint_state)
+            state.update(
+                status="queued",
+                phase="local_scan",
+                resumed_at=int(time.time()),
+                resume_count=int(state.get("resume_count", 0)) + 1,
+                stop_reason="",
+                error="",
+            )
+        else:
+            state = {"id": uuid.uuid4().hex, "status": "queued", "phase": "queued",
+                     "created_at": int(time.time()), "root": str(root), "mode": "local_only",
+                     "program_label": str(program or "")[:120], "policy_gate": "NOT_VERIFIED",
+                     "network_testing": "BLOCKED", "report_submission": "MANUAL_ONLY",
+                     "stop_reason": ""}
         _JOB = dict(state)
         _persist(root, state)
         _THREAD = threading.Thread(target=_worker, args=(root, state), name="cbh-assessment", daemon=True)
