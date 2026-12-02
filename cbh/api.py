@@ -1050,7 +1050,7 @@ def make_handler(token: str):
                         cwd=str(root), capture_output=True, text=True,
                         timeout=15, check=False,
                     )
-                    triage_output = re.sub(r"\\x1b\\[[0-9;]*m", "", triage.stdout + triage.stderr).strip()
+                    triage_output = re.sub(r"\x1b\[[0-9;]*m", "", triage.stdout + triage.stderr).strip()
                     if triage.returncode != 0:
                         verdict_match = re.search(r"VERDICT:\\s*(PASS|DOWNGRADE|KILL)", triage_output)
                         verdict = verdict_match.group(1) if verdict_match else "UNKNOWN"
@@ -1068,7 +1068,7 @@ def make_handler(token: str):
                         timeout=30, check=False,
                     )
                     if completed.returncode != 0 or not output_path.is_file() or output_path.is_symlink():
-                        detail = re.sub(r"\\x1b\\[[0-9;]*m", "", completed.stdout + completed.stderr)
+                        detail = re.sub(r"\x1b\[[0-9;]*m", "", completed.stdout + completed.stderr)
                         raise ValueError((detail.strip() or "report generation failed")[:220])
                     self._send(201, {
                         "path": output_relative.as_posix(), "platform": platform,
