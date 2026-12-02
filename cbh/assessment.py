@@ -30,7 +30,7 @@ _RULES = [
     ("debug_mode", re.compile(r"(?i)(?:debug\s*=\s*True|DEBUG\s*=\s*true)"), "Ensure debug mode is disabled in production."),
     ("unsafe_pickle_load", re.compile(r"\b(?:pickle|cPickle)\.(?:load|loads)\s*\("), "Never deserialize untrusted pickle data; use a safe data format."),
     ("unsafe_yaml_load", re.compile(r"\byaml\.load\s*\((?![^)\n]*\bLoader\s*=\s*(?:yaml\.)?SafeLoader)"), "Use yaml.safe_load or SafeLoader for untrusted YAML."),
-    ("weak_jwt_verification", re.compile(r"(?i)jwt\.decode\s*\([^\n]*verify_signature\s*=\s*False"), "Require JWT signature verification and validate issuer, audience, expiry, and algorithm."),
+    ("weak_jwt_verification", re.compile(r"(?i)jwt\.decode\s*\([^\n]*verify_signature\s*(?:=|:)\s*False"), "Require JWT signature verification and validate issuer, audience, expiry, and algorithm."),
     ("shell_true_command_execution", re.compile(r"(?i)subprocess\.(?:run|Popen|call)\s*\([^\n)]*\bshell\s*=\s*True"), "Avoid shell=True; use a fixed executable and validated argument array."),
 ]
 
