@@ -1,4 +1,4 @@
-name: Android emulator instrumentation (manual)
+name: Android emulator instrumentation
 
 on:
   push:
@@ -13,10 +13,10 @@ permissions:
 
 jobs:
   instrumentation:
-    # macOS provides hardware-accelerated virtualization; this is manual-only
-    # so routine pushes do not consume extra hosted runner minutes.
-    runs-on: macos-14
-    timeout-minutes: 35
+    # Use the standard Linux hosted runner so the emulator job does not
+    # depend on macOS runner availability or macOS minute allocation.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -29,11 +29,11 @@ jobs:
       - name: Run Android unit tests
         working-directory: android-app
         run: gradle testDebugUnitTest
-      - name: Build instrumentation tests
+      - name: Build instrumentation APKs
         working-directory: android-app
         run: gradle assembleDebug assembleDebugAndroidTest
       - name: Run Android emulator instrumentation tests
-        timeout-minutes: 20
+        timeout-minutes: 25
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
