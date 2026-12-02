@@ -36,7 +36,7 @@ def enumerate_subdomains(apex, log=print):
         log("osint: emergency stop active — certificate lookup skipped")
         return subs
 
-    query = urlencode({"q": "%25." + apex, "output": "json"})
+    query = urlencode({"q": "%." + apex, "output": "json"})
     status, _headers, body = _transport_get(
         "https://crt.sh/?" + query, timeout=25
     )
