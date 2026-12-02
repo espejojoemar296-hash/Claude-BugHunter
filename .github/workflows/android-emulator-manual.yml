@@ -44,18 +44,10 @@ jobs:
           profile: pixel_2
           disable-animations: true
           emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot
+          # The action launches each script line in its own shell. Keep the
+          # working-directory change, test, and diagnostics in one shell line.
           script: |
-            cd android-app
-            adb devices -l
-            adb logcat -c
-            set +e
-            gradle connectedDebugAndroidTest --no-build-cache
-            test_status=$?
-            adb logcat -d -v threadtime > ../android-instrumentation-logcat.txt
-            mkdir -p ../android-instrumentation-reports
-            cp -R app/build/reports/androidTests/connected/debug ../android-instrumentation-reports/ 2>/dev/null || true
-            cp -R app/build/outputs/androidTest-results/connected/debug ../android-instrumentation-reports/results 2>/dev/null || true
-            exit "$test_status"
+            cd android-app && adb devices -l && adb logcat -c && (gradle connectedDebugAndroidTest --no-build-cache; test_status=$?; adb logcat -d -v threadtime > ../android-instrumentation-logcat.txt; mkdir -p ../android-instrumentation-reports; cp -R app/build/reports/androidTests/connected/debug ../android-instrumentation-reports/ 2>/dev/null || true; cp -R app/build/outputs/androidTest-results/connected/debug ../android-instrumentation-reports/results 2>/dev/null || true; exit "$test_status")
       - name: Upload instrumentation diagnostics
         if: always()
         uses: actions/upload-artifact@v4
