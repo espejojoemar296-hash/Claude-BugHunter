@@ -247,41 +247,41 @@ class LocalApiTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "sample.py").write_text("value = eval(user_input)\\n", encoding="utf-8")
-            with patch("cbh.assessment._JOB", {"status": "idle", "phase": "idle"}), \\
-                 patch("cbh.assessment._THREAD", None), \\
-                 patch("cbh.assessment.Path.cwd", return_value=root):
-                status, started = self.post(
-                    "/assessment/start",
-                    {"mode": "local_only", "root": str(root), "program": "Example Program"},
-                )
-                self.assertEqual(status, 202, started)
-                self.assertTrue(started["started"])
-                self.assertEqual(started["assessment"]["network_testing"], "BLOCKED")
+            with patch("cbh.assessment._JOB", {"status": "idle", "phase": "idle"}):
+                with patch("cbh.assessment._THREAD", None):
+                    with patch("cbh.assessment.Path.cwd", return_value=root):
+                        status, started = self.post(
+                            "/assessment/start",
+                            {"mode": "local_only", "root": str(root), "program": "Example Program"},
+                        )
+                        self.assertEqual(status, 202, started)
+                        self.assertTrue(started["started"])
+                        self.assertEqual(started["assessment"]["network_testing"], "BLOCKED")
 
-                deadline = time.time() + 10
-                current = {}
-                while time.time() < deadline:
-                    _, current = self.request("/assessment/status")
-                    if current.get("status") not in ("queued", "running"):
-                        break
-                    time.sleep(0.02)
+                        deadline = time.time() + 10
+                        current = {}
+                        while time.time() < deadline:
+                            _, current = self.request("/assessment/status")
+                            if current.get("status") not in ("queued", "running"):
+                                break
+                            time.sleep(0.02)
 
-                self.assertEqual(current.get("status"), "completed", current)
-                self.assertEqual(current["simulation"]["network_requests"], 0)
-                self.assertFalse(current["simulation"]["executed_target_code"])
-                self.assertTrue(any(
-                    item.get("category") == "dynamic_code_execution"
-                    for item in current.get("findings", [])
-                ))
-                report = Path(current["report"])
-                self.assertTrue(report.is_file())
-                self.assertIn("dynamic_code_execution", report.read_text(encoding="utf-8"))
+                        self.assertEqual(current.get("status"), "completed", current)
+                        self.assertEqual(current["simulation"]["network_requests"], 0)
+                        self.assertFalse(current["simulation"]["executed_target_code"])
+                        self.assertTrue(any(
+                            item.get("category") == "dynamic_code_execution"
+                            for item in current.get("findings", [])
+                        ))
+                        report = Path(current["report"])
+                        self.assertTrue(report.is_file())
+                        self.assertIn("dynamic_code_execution", report.read_text(encoding="utf-8"))
 
-                history_status, history = self.request("/assessment/history")
-                self.assertEqual(history_status, 200)
-                self.assertEqual(len(history["assessments"]), 1)
-                self.assertEqual(history["assessments"][0]["id"], current["id"])
-                self.assertEqual(history["assessments"][0]["status"], "completed")
+                        history_status, history = self.request("/assessment/history")
+                        self.assertEqual(history_status, 200)
+                        self.assertEqual(len(history["assessments"]), 1)
+                        self.assertEqual(history["assessments"][0]["id"], current["id"])
+                        self.assertEqual(history["assessments"][0]["status"], "completed")
 
     def test_assessment_api_rejects_non_local_modes(self):
         from urllib.error import HTTPError
