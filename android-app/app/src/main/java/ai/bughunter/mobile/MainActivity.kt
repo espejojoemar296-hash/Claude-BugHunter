@@ -1137,7 +1137,14 @@ private fun BugHunterScreen() {
                     ) { Text("Discover / refresh bounty programs") }
                 }
                 if (opportunities.isEmpty()) {
-                    item { Text("No saved opportunities yet. Run cbh hunt or cbh autopilot --once in Termux.") }
+                    item {
+                        Card {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("NO PROGRAMS LOADED YET", style = MaterialTheme.typography.titleSmall)
+                                Text("Tap Discover / refresh bounty programs above. BugHunterAI will ask its local Termux engine to update the list. You do not need to type a terminal command.", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
                 } else {
                     items(opportunities) { item ->
                         Card {
@@ -1392,6 +1399,15 @@ private fun BugHunterScreen() {
                 item {
                     Card {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("YOUR BOUNTY JOB FOLDER", style = MaterialTheme.typography.titleMedium)
+                            Text("Use this page after selecting a program. First read its current HackerOne policy. Then confirm the exact asset is in scope, save the policy evidence below, and approve that asset. Recon stays locked until the authorization evidence is valid.", style = MaterialTheme.typography.bodySmall)
+                            Text("Imported program data helps organize scope, but it is not permission to test. Never approve a target based only on a company name or an automatically discovered subdomain.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+                item {
+                    Card {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("SELECTED PROGRAM PROFILE", style = MaterialTheme.typography.titleMedium)
                             if (selectedProgramProfile.isBlank()) {
                                 Text("No imported program profile is available. Select a program from Programs to load its published dataset details.", style = MaterialTheme.typography.bodySmall)
@@ -1413,7 +1429,8 @@ private fun BugHunterScreen() {
                 item {
                     Card {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("ADD SCOPE-APPROVED TARGET", style = MaterialTheme.typography.titleMedium)
+                            Text("STEP 1 · CONFIRM ONE ALLOWED TARGET", style = MaterialTheme.typography.titleMedium)
+                            Text("Enter the exact host or application that the program lists as eligible. The program identifier and scope file are filled from your selection when available.", style = MaterialTheme.typography.bodySmall)
                             OutlinedTextField(
                                 value = targetInput, onValueChange = { targetInput = it },
                                 label = { Text("Target host or URL") },
@@ -1436,9 +1453,11 @@ private fun BugHunterScreen() {
                                 value = policyUrlInput, onValueChange = { policyUrlInput = it },
                                 label = { Text("Current policy URL (HTTPS)") }, modifier = Modifier.fillMaxWidth(), singleLine = true
                             )
+                            Text("STEP 2 · SAVE THE CURRENT POLICY PROOF", style = MaterialTheme.typography.titleSmall)
+                            Text("Open the official HackerOne Security page and copy the current policy and scope text. Paste it here. Old cached program data is not authorization.", style = MaterialTheme.typography.bodySmall)
                             OutlinedTextField(
                                 value = policySnapshotInput, onValueChange = { policySnapshotInput = it },
-                                label = { Text("Paste current policy text snapshot") },
+                                label = { Text("Current HackerOne policy text (paste here)") },
                                 modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 8
                             )
                             OutlinedTextField(
@@ -1451,9 +1470,11 @@ private fun BugHunterScreen() {
                                 label = { Text("Explicitly excluded assets (one per line)") },
                                 modifier = Modifier.fillMaxWidth(), minLines = 1, maxLines = 4
                             )
+                            Text("STEP 3 · RECORD REVIEWER AND EXPIRY", style = MaterialTheme.typography.titleSmall)
+                            Text("Enter the expiry stated by the applicable authorization evidence. Do not guess a date or extend permission beyond the program rules.", style = MaterialTheme.typography.bodySmall)
                             OutlinedTextField(
                                 value = authorizationExpiryInput, onValueChange = { authorizationExpiryInput = it },
-                                label = { Text("Authorization expiry (ISO-8601 with timezone)") },
+                                label = { Text("Authorization expiry (include timezone)") },
                                 placeholder = { Text("2026-12-01T23:59:00+08:00") },
                                 modifier = Modifier.fillMaxWidth(), singleLine = true
                             )
