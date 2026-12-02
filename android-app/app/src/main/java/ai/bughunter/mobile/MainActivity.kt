@@ -408,8 +408,11 @@ private fun BugHunterScreen() {
                         "failed" -> "Failed: " + engagement.optString("error")
                         else -> "Idle"
                     }
-                } catch (_: Exception) {
-                    // Keep the last successful snapshot visible during a temporary API interruption.
+                } catch (error: Exception) {
+                    // A failed heartbeat must mark the engine disconnected. The saved-token
+                    // reconnect loop below will retry without requiring another manual tap.
+                    connected = false
+                    status = "Termux engine unavailable. Reconnecting automatically…"
                 }
             }
         }
