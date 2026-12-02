@@ -55,4 +55,18 @@ class MainActivitySmokeTest {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         assertEquals(false, keyStore.containsAlias("bughunter_termux_api_aes_gcm_v1"))
     }
+    @Test
+    fun selectedNavigationTabSurvivesActivityRecreation() {
+        composeRule.onNodeWithText("Programs").performClick()
+        composeRule.onNodeWithText("BOUNTY OPPORTUNITIES").assertIsDisplayed()
+
+        // Android recreates the activity during configuration changes such as
+        // tablet rotation. The selected section must not silently reset.
+        composeRule.activityRule.scenario.recreate()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("BugHunter AI · Programs").assertIsDisplayed()
+        composeRule.onNodeWithText("BOUNTY OPPORTUNITIES").assertIsDisplayed()
+    }
+
 }
