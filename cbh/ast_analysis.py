@@ -12,6 +12,11 @@ _SOURCE_PREFIXES = (
     "request.args", "request.form", "request.json", "request.values",
     "request.headers", "request.cookies", "request.get_json",
     "flask.request.args", "flask.request.form",
+    # Django, Django REST Framework, FastAPI/Starlette request containers.
+    "request.GET", "request.POST", "request.body", "request.data",
+    "request.query_params", "request.path_params", "request.json",
+    "req.GET", "req.POST", "req.body", "req.data", "req.query_params",
+    "flask.request.values", "flask.request.headers", "flask.request.cookies",
 )
 _SINK_GUIDANCE = {
     "tainted_dynamic_execution": "Trace untrusted request/input data reaching eval, exec, or compile; prefer fixed operations and safe parsers.",
@@ -38,6 +43,16 @@ def _call_name(node):
 
 def _constant_true(node):
     return isinstance(node, ast.Constant) and node.value is True
+
+
+def _argument(node, position, names):
+    """Return a positional or named call argument without evaluating it."""
+    if len(node.args) > position:
+        return node.args[position]
+    for keyword in node.keywords:
+        if keyword.arg in names:
+            return keyword.value
+    return None
 
 
 class _Analyzer(ast.NodeVisitor):
@@ -128,7 +143,8 @@ class _Analyzer(ast.NodeVisitor):
 
     def visit_Call(self, node):
         name = _call_name(node.func)
-        first_tainted = bool(node.args) and self._tainted(node.args[0])
+        first_arg = _argument(node, 0, ("command", "args", "cmd", "sql", "query", "url", "file", "path", "source", "object"))
+        first_tainted = first_arg is not None and self._tainted(first_arg)
         any_tainted = any(self._tainted(arg) for arg in node.args) or any(
             self._tainted(keyword.value) for keyword in node.keywords
         )
@@ -143,9 +159,9 @@ class _Analyzer(ast.NodeVisitor):
         elif name.endswith((".execute", ".executemany")) and first_tainted:
             self._emit("tainted_sql_query", node, "request/input -> " + name)
         elif name in (
-            "requests.get", "requests.post", "requests.request", "httpx.get",
-            "httpx.post", "httpx.request", "urllib.request.urlopen",
-            "aiohttp.ClientSession.get", "aiohttp.ClientSession.request",
+            "requests.get", "requests.post", "requests.put", "requests.patch", "requests.delete", "requests.request", "httpx.get",
+            "httpx.post", "httpx.put", "httpx.patch", "httpx.delete", "httpx.request", "urllib.request.urlopen",
+            "aiohttp.ClientSession.get", "aiohttp.ClientSession.post", "aiohttp.ClientSession.request",
         ) and first_tainted:
             self._emit("tainted_ssrf_request", node, "request/input -> " + name)
         elif name in ("open", "io.open", "pathlib.Path.open") and first_tainted:
