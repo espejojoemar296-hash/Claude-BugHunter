@@ -290,7 +290,7 @@ private fun BugHunterScreen() {
     var exportStatus by rememberSaveable { mutableStateOf("") }
     var showAllLocalFindings by rememberSaveable { mutableStateOf(false) }
     var findingSearchQuery by rememberSaveable { mutableStateOf("") }
-    val sections = listOf("Dashboard", "Programs", "Workspace", "Findings", "Verification", "Finance", "Settings")
+    val sections = listOf("Dashboard", "Programs", "Workspace", "Findings", "Verification", "Finance", "Reports", "Settings")
     val scope = rememberCoroutineScope()
     val createBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
@@ -1031,6 +1031,35 @@ private fun BugHunterScreen() {
                     }
                 }
 
+                }
+                if (activeSection == "Reports") {
+                    item {
+                        Card {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("REPORTS & EXPORTS", style = MaterialTheme.typography.titleMedium)
+                                Text("Review saved report drafts before submission. Open a draft to preview it and export Markdown, HTML, JSON, or PDF. BugHunterAI never submits reports automatically.",
+                                    style = MaterialTheme.typography.bodySmall)
+                                Text("Saved report files: " + reports.size, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    if (reports.isEmpty()) {
+                        item { Text("No saved reports yet. Run a local assessment or approved scope recon to create a draft.") }
+                    } else {
+                        items(reports) { file ->
+                            Card {
+                                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(file.path, style = MaterialTheme.typography.titleSmall)
+                                    Text(file.size.toString() + " bytes", style = MaterialTheme.typography.bodySmall)
+                                    Button(
+                                        onClick = { openWorkspaceFile(file.path) },
+                                        enabled = connected && !busy,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) { Text("Open / export draft") }
+                                }
+                            }
+                        }
+                    }
                 }
                 if (activeSection == "Findings") {
                 val findingQuery = findingSearchQuery.trim()
