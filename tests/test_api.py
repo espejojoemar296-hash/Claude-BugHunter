@@ -319,6 +319,26 @@ class LocalApiTests(unittest.TestCase):
         self.assertIn(b"400 Bad Request", response)
         stop.assert_not_called()
 
+    def test_termux_boot_installer_is_idempotent_and_refuses_replacement(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from cbh.api import _install_termux_boot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch("cbh.api.Path.home", return_value=root):
+                first = _install_termux_boot()
+                destination = root / ".termux" / "boot" / "50-bughunter-api"
+                self.assertTrue(destination.is_symlink())
+                self.assertFalse(first["already_installed"])
+                second = _install_termux_boot()
+                self.assertTrue(second["already_installed"])
+                destination.unlink()
+                destination.write_text("user startup entry", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "refusing to replace"):
+                    _install_termux_boot()
+
     def test_engagement_status_requires_token_and_is_available(self):
         status, payload = self.request("/engagement/status")
         self.assertEqual(status, 200)
