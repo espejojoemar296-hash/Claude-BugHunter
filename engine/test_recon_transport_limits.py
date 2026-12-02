@@ -84,5 +84,19 @@ class ReconTransportLimitTests(unittest.TestCase):
 
 
 
+    @patch.object(recon, "_public_destination", return_value=True)
+    @patch.object(recon, "_emergency_stopped", side_effect=[False, True])
+    def test_probe_stops_while_streaming(self, _stopped, _public):
+        response = self._response([b"first chunk", b"second chunk"])
+        with patch.object(recon._SESS, "get", return_value=response):
+            result = recon._probe("https://example.test/")
+        self.assertEqual(result, (0, ""))
+        response.close.assert_called_once()
+
+    def test_target_session_does_not_inherit_environment_proxies(self):
+        self.assertFalse(recon._SESS.trust_env)
+
+
+
 if __name__ == "__main__":
     unittest.main()
