@@ -1,5 +1,4 @@
 import unittest
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from cbh import cli
@@ -57,6 +56,22 @@ class HttpGetSafetyTests(unittest.TestCase):
         result = cli.http_get("https://example.test/", follow_redirects=True)
         self.assertEqual(result, (0, {}, "blocked non-public or unresolvable destination"))
         build_opener.return_value.open.assert_called_once()
+        response.close.assert_called_once()
+
+    @patch("cbh.safety.emergency_stop_active", return_value=False)
+    @patch.object(cli, "_public_http_destination", return_value=True)
+    @patch("cbh.cli.urllib.request.build_opener")
+    def test_successful_response_returns_status_headers_and_body(
+        self, build_opener, _public, _stop
+    ):
+        response = Mock()
+        response.status = 200
+        response.code = 200
+        response.headers = {"Content-Type": "text/plain"}
+        response.read.return_value = b"ok"
+        build_opener.return_value.open.return_value = response
+        result = cli.http_get("https://example.test/", follow_redirects=False)
+        self.assertEqual(result, (200, {"Content-Type": "text/plain"}, "ok"))
         response.close.assert_called_once()
 
     @patch("cbh.safety.emergency_stop_active", return_value=False)
