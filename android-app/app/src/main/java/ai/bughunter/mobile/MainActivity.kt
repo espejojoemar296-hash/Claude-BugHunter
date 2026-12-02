@@ -1384,16 +1384,23 @@ private fun BugHunterScreen() {
                         if (selected.url.isNotBlank()) Text(selected.url)
                         Spacer(Modifier.height(8.dp))
                         Text(selected.details, style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(8.dp))
+                        Text(status, style = MaterialTheme.typography.bodySmall)
                     }
                 },
                 confirmButton = {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { selectedOpportunity = null }) { Text("Close") }
                         TextButton(
-                            enabled = connected && !busy,
+                            // Do not silently disable the action when connection state is stale.
+                            // Let the request run and surface the concrete API/connection error.
+                            enabled = !busy,
                             onClick = {
+                                if (token.isBlank()) {
+                                    status = "No saved Termux connection token. Reconnect to Termux before importing scope."
+                                    return@TextButton
+                                }
                                 selectedProgramName = selected.name + " (" + selected.platform + ")"
-                                selectedOpportunity = null
                                 busy = true
                                 status = "Importing the published scope for " + selected.name + "…"
                                 scope.launch {
