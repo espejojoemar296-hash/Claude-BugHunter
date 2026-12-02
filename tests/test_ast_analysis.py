@@ -94,5 +94,18 @@ def handler():
 """
         self.assertEqual(analyze_python(source), [])
 
+    def test_tracks_flask_request_import_alias(self):
+        source = """
+from flask import request as incoming
+def handler():
+    target = incoming.args.get("target")
+    requests.get(url=target)
+"""
+        findings = analyze_python(source)
+        self.assertEqual(
+            [(item["category"], item["line"]) for item in findings],
+            [("tainted_ssrf_request", 5)],
+        )
+
 if __name__ == "__main__":
     unittest.main()
