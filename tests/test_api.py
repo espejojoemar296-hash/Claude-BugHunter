@@ -147,12 +147,12 @@ class LocalApiTests(unittest.TestCase):
         from pathlib import Path
 
         finding = """# Example authorization flaw
-- Target: https://app.example.test (in scope)
-- Severity: High
-- Summary: An authenticated user can read another user's private record.
-- Steps: Sign in as user A, request the record belonging to user B.
-- Impact: Exposure of private account data.
-- Remediation: Enforce object-level authorization.
+- Target: http://example.com (in scope)
+- Severity: high (impact: critical data leak)
+- Attacker: low-priv session
+- Not duplicate: novel report
+- Proof: GET /api/v1/data HTTP/1.1
+- Evidence: leaked credential
 """
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -170,6 +170,27 @@ class LocalApiTests(unittest.TestCase):
             rendered = draft.read_text(encoding="utf-8")
             self.assertIn("Bug type (VRT)", rendered)
             self.assertIn("Human review and program-policy checks are required", payload["message"])
+
+    def test_report_draft_route_blocks_findings_that_fail_triage(self):
+        import tempfile
+        from pathlib import Path
+
+        finding = """# Unclear candidate
+- Target: maybe.example.test
+- Summary: Something might be wrong.
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "findings").mkdir()
+            (root / "findings" / "weak.md").write_text(finding, encoding="utf-8")
+            with patch("cbh.api.Path.cwd", return_value=root):
+                status, payload = self.post("/reports/draft", {
+                    "path": "findings/weak.md", "platform": "hackerone",
+                })
+            self.assertEqual(status, 409)
+            self.assertIn(payload["verdict"], ("DOWNGRADE", "KILL"))
+            self.assertFalse((root / "reports").exists())
+            self.assertIn("No report draft was created", payload["message"])
 
     def test_report_draft_route_rejects_unsafe_paths_and_platforms(self):
         for body in (
