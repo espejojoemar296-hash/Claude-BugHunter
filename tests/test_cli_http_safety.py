@@ -79,6 +79,30 @@ class HttpGetSafetyTests(unittest.TestCase):
         response.read.assert_called_once_with(cli.MAX_HTTP_RESPONSE_BYTES + 1)
         connection_cls.return_value.close.assert_called_once()
 
+    @patch("cbh.safety.emergency_stop_active", return_value=False)
+    @patch("cbh.cli._resolve_public_http_addresses", side_effect=[["93.184.216.34"], ["203.0.113.8"]])
+    @patch("cbh.cli._PinnedHTTPConnection")
+    def test_cross_origin_redirect_does_not_forward_sensitive_headers(
+        self, connection_cls, _resolve, _stop
+    ):
+        first = Mock()
+        first.status = 302
+        first.getheaders.return_value = [("Location", "https://other.example/next")]
+        first.getheader.return_value = "https://other.example/next"
+        second = Mock()
+        second.status = 200
+        second.getheaders.return_value = []
+        second.read.return_value = b"ok"
+        connection_cls.return_value.getresponse.side_effect = [first, second]
+
+        result = cli.http_get(
+            "https://example.test/start",
+            headers={"Authorization": "Bearer secret", "Cookie": "sid=secret", "Accept": "text/plain"},
+        )
+
+        self.assertEqual(result[0], 0)  # second host is rejected by the public-IP policy fixture
+        self.assertEqual(connection_cls.call_count, 1)
+
     @patch("cbh.cli.socket.getaddrinfo")
     def test_dns_mixed_public_and_private_answers_are_rejected(self, getaddrinfo):
         getaddrinfo.return_value = [
