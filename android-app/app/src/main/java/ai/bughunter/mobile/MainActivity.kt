@@ -1514,7 +1514,14 @@ private fun BugHunterScreen() {
                                 label = { Text("Official program URL (HTTPS)") }, modifier = Modifier.fillMaxWidth(), singleLine = true
                             )
                             OutlinedTextField(
-                                value = policyUrlInput, onValueChange = { policyUrlInput = it },
+                                value = policyUrlInput, onValueChange = {
+                                    if (it != policyUrlInput) {
+                                        policySnapshotInput = ""
+                                        authorizationConfirmed = false
+                                        policyPreviewStatus = "Policy URL changed. Fetch the current policy again."
+                                    }
+                                    policyUrlInput = it
+                                },
                                 label = { Text("Current policy URL (HTTPS)") }, modifier = Modifier.fillMaxWidth(), singleLine = true
                             )
                             Text("STEP 2 · FETCH THE CURRENT POLICY")
@@ -1874,8 +1881,20 @@ private fun BugHunterScreen() {
                                         val outRules = summary.optInt("out_rules")
                                         val review = summary.optInt("review")
                                         scopePreview = importedPreview
-                                        selectedProgramName = result.optString("program", selected.name) +
+                                        val importedProgramName = result.optString("program", selected.name) +
                                             " (" + result.optString("platform", selected.platform) + ")"
+                                        if (selectedProgramName != importedProgramName) {
+                                            // Never carry authorization evidence or target approvals
+                                            // from a previously selected program into a new program.
+                                            policySnapshotInput = ""
+                                            authorizationConfirmed = false
+                                            policyUrlInput = selected.url
+                                            policyPreviewStatus = "Program changed. Fetch and review its current policy before authorization."
+                                            targetInput = ""
+                                            authorizedAssetsInput = ""
+                                            excludedAssetsInput = ""
+                                        }
+                                        selectedProgramName = importedProgramName
                                         selectedProgramProfile = buildString {
                                             append("Program: ").append(result.optString("program", selected.name)).append("\n")
                                             append("Platform: ").append(result.optString("platform", selected.platform)).append("\n")
