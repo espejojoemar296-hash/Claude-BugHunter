@@ -989,7 +989,6 @@ def make_handler(token: str):
                         raise ValueError("finding file was not found inside the workspace")
                     if resolved.stat().st_size > 256 * 1024:
                         raise ValueError("finding exceeds the 256 KiB triage limit")
-                    import subprocess
                     completed = subprocess.run(
                         [sys.executable, "-m", "cbh.cli", "triage", str(resolved)],
                         capture_output=True, text=True, timeout=15, check=False,
