@@ -8,6 +8,7 @@ import sys
 import re
 import secrets
 import stat
+import subprocess
 import threading
 import tempfile
 import time
@@ -1000,6 +1001,68 @@ def make_handler(token: str):
                         "path": relative.as_posix(), "exit_code": exit_code,
                         "verdict": verdict, "output": rendered[:12000],
                     })
+                except (ValueError, TypeError, UnicodeError, json.JSONDecodeError, OSError) as exc:
+                    self._send(400, {"error": str(exc)[:240]})
+                return
+            if route == "/reports/draft":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length < 1 or length > 2048:
+                        raise ValueError("invalid request size")
+                    data = json.loads(self.rfile.read(length).decode("utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError("JSON body must be an object")
+                    relative_path = data.get("path")
+                    platform = data.get("platform", "hackerone")
+                    allowed_platforms = {"hackerone", "bugcrowd", "intigriti", "immunefi"}
+                    if platform not in allowed_platforms:
+                        raise ValueError("unsupported report platform")
+                    if not isinstance(relative_path, str) or not relative_path or len(relative_path) > 512:
+                        raise ValueError("path must be a non-empty relative Markdown path")
+                    relative = Path(relative_path)
+                    if relative.is_absolute() or ".." in relative.parts or relative.suffix.lower() != ".md":
+                        raise ValueError("report drafting accepts only safe relative Markdown files")
+                    if not relative.parts or relative.parts[0] not in {"findings", ".bughunter-assessments"}:
+                        raise ValueError("report drafting accepts findings/ or .bughunter-assessments/ files")
+                    root = Path.cwd().resolve()
+                    candidate = root / relative
+                    current = root
+                    for part in relative.parts:
+                        current = current / part
+                        if current.is_symlink():
+                            raise ValueError("symbolic links are not allowed")
+                    resolved = candidate.resolve()
+                    if root not in resolved.parents or not resolved.is_file():
+                        raise ValueError("finding file was not found inside the workspace")
+                    if resolved.stat().st_size > 256 * 1024:
+                        raise ValueError("finding exceeds the 256 KiB report limit")
+                    reports_dir = root / "reports"
+                    if reports_dir.is_symlink():
+                        raise ValueError("reports directory must not be a symbolic link")
+                    reports_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    safe_stem = re.sub(r"[^A-Za-z0-9_-]+", "_", resolved.stem).strip("_")[:48] or "finding"
+                    filename = f"{safe_stem}_{platform}_{int(time.time())}.md"
+                    output_relative = Path("reports") / filename
+                    output_path = reports_dir / filename
+                    if output_path.exists() or output_path.is_symlink():
+                        raise ValueError("report destination already exists; retry in a moment")
+                    completed = subprocess.run(
+                        [sys.executable, "-m", "cbh.cli", "report", str(resolved),
+                         "--platform", platform, "--format", "markdown",
+                         "--out", output_relative.as_posix()],
+                        cwd=str(root), capture_output=True, text=True,
+                        timeout=30, check=False,
+                    )
+                    if completed.returncode != 0 or not output_path.is_file() or output_path.is_symlink():
+                        detail = re.sub(r"\\x1b\\[[0-9;]*m", "", completed.stdout + completed.stderr)
+                        raise ValueError((detail.strip() or "report generation failed")[:220])
+                    self._send(201, {
+                        "path": output_relative.as_posix(), "platform": platform,
+                        "size": output_path.stat().st_size,
+                        "message": "Draft created. Human review and program-policy checks are required; nothing was submitted.",
+                    })
+                except subprocess.TimeoutExpired:
+                    self._send(408, {"error": "report generation timed out"})
                 except (ValueError, TypeError, UnicodeError, json.JSONDecodeError, OSError) as exc:
                     self._send(400, {"error": str(exc)[:240]})
                 return
