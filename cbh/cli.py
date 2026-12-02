@@ -358,11 +358,16 @@ def recon_subdomains_via_crtsh(target: str) -> set[str]:
 
 
 def recon_subdomains_via_subfinder(target: str) -> set[str]:
+    """Disabled until subfinder can use the guarded transport and stop controls."""
     from cbh.safety import emergency_stop_active
-    if emergency_stop_active() or not has_cmd("subfinder"):
+    if emergency_stop_active():
         return set()
-    _, out, _ = run_cmd(["subfinder", "-d", target, "-silent"], timeout=60)
-    return {line.strip().lower() for line in out.splitlines() if line.strip()}
+    print(
+        "[info] subfinder disabled until its external network requests can be guarded; "
+        "crt.sh results remain available.",
+        file=sys.stderr, flush=True,
+    )
+    return set()
 
 
 def _filter_public_addresses(addresses: Iterable[str]) -> list[str]:
