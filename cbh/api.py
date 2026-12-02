@@ -1038,7 +1038,6 @@ def make_handler(token: str):
                     reports_dir = root / "reports"
                     if reports_dir.is_symlink():
                         raise ValueError("reports directory must not be a symbolic link")
-                    reports_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
                     safe_stem = re.sub(r"[^A-Za-z0-9_-]+", "_", resolved.stem).strip("_")[:48] or "finding"
                     filename = f"{safe_stem}_{platform}_{int(time.time())}.md"
                     output_relative = Path("reports") / filename
@@ -1052,7 +1051,7 @@ def make_handler(token: str):
                     )
                     triage_output = re.sub(r"\x1b\[[0-9;]*m", "", triage.stdout + triage.stderr).strip()
                     if triage.returncode != 0:
-                        verdict_match = re.search(r"VERDICT:\\s*(PASS|DOWNGRADE|KILL)", triage_output)
+                        verdict_match = re.search(r"VERDICT:\s*(PASS|DOWNGRADE|KILL)", triage_output)
                         verdict = verdict_match.group(1) if verdict_match else "UNKNOWN"
                         self._send(409, {
                             "error": "report drafting blocked by the 7-question triage gate",
@@ -1060,6 +1059,7 @@ def make_handler(token: str):
                             "message": "Address the triage findings and rerun triage. No report draft was created.",
                         })
                         return
+                    reports_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
                     completed = subprocess.run(
                         [sys.executable, "-m", "cbh.cli", "report", str(resolved),
                          "--platform", platform, "--format", "markdown",
