@@ -121,6 +121,26 @@ class AssessmentTests(unittest.TestCase):
             self.assertEqual(finding["status"], "CANDIDATE_NOT_CONFIRMED")
             self.assertTrue(assessment._simulate(result["findings"])["paths"])
 
+    def test_local_scan_detects_high_risk_deserialization_jwt_and_shell_patterns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "unsafe.py").write_text(
+                "pickle.loads(blob)\n"
+                "yaml.load(payload)\n"
+                "jwt.decode(token, options={\"verify_signature\": False})\n"
+                "subprocess.run(command, shell=True)\n"
+                "yaml.load(payload, Loader=yaml.SafeLoader)\n",
+                encoding="utf-8",
+            )
+            result = assessment._scan(root, "expanded-patterns")
+            categories = {item["category"] for item in result["findings"]}
+            self.assertTrue({
+                "unsafe_pickle_load", "unsafe_yaml_load",
+                "weak_jwt_verification", "shell_true_command_execution",
+            }.issubset(categories), categories)
+            self.assertEqual(sum(item["category"] == "unsafe_yaml_load" for item in result["findings"]), 1)
+            self.assertTrue(all(item["status"] == "CANDIDATE_NOT_CONFIRMED" for item in result["findings"]))
+
     def test_triage_ranks_review_effort_without_confirming_findings(self):
         secret = assessment._triage({"category": "possible_token_assignment", "status": "REDACTED_CANDIDATE"})
         debug = assessment._triage({"category": "debug_mode", "status": "CANDIDATE_NOT_CONFIRMED"})
