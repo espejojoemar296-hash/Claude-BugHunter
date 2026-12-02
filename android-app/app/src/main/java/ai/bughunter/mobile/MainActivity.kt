@@ -1370,7 +1370,19 @@ private fun BugHunterScreen() {
                                     Text(entry.status.uppercase() + " · " + entry.phase, style = MaterialTheme.typography.titleSmall)
                                     Text("Run: " + entry.id.take(12) + " · Created: " + entry.createdAt)
                                     if (entry.finishedAt > 0) Text("Finished: " + entry.finishedAt)
-                                    if (entry.report.isNotBlank()) Text("Report: " + entry.report, style = MaterialTheme.typography.bodySmall)
+                                    if (entry.report.isNotBlank()) {
+                                        Text("Report: " + entry.report, style = MaterialTheme.typography.bodySmall)
+                                        val reportMarker = "/.bughunter-assessments/"
+                                        val reportRelative = if (entry.report.contains(reportMarker)) {
+                                            ".bughunter-assessments/" + entry.report.substringAfter(reportMarker)
+                                        } else ""
+                                        if (reportRelative.isNotBlank()) {
+                                            TextButton(
+                                                onClick = { openWorkspaceFile(reportRelative) },
+                                                enabled = !busy
+                                            ) { Text("Open assessment report draft") }
+                                        }
+                                    }
                                     if (entry.stopReason.isNotBlank()) Text(entry.stopReason, style = MaterialTheme.typography.bodySmall)
                                     if (entry.error.isNotBlank()) Text(entry.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 }
