@@ -1328,6 +1328,33 @@ private fun BugHunterScreen() {
                         }
                     }
                     item {
+                        Card {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("LOCAL ASSESSMENT CONTROL", style = MaterialTheme.typography.titleMedium)
+                                Text(assessmentStatus, style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    "This scans files stored locally in the Termux project only. It does not scan NBA websites or test bounty targets. The selected program is a label; its policy is not verified by this local scan.",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text("Latest run findings loaded: " + localAssessmentFindings.size)
+                                Button(
+                                    onClick = { startAssessment() },
+                                    enabled = connected && !busy && !assessmentRunning,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Start Local Source Assessment") }
+                                OutlinedButton(
+                                    onClick = { stopAssessment() },
+                                    enabled = connected && assessmentRunning,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Stop Local Assessment") }
+                                TextButton(
+                                    onClick = { activeSection = "Dashboard" },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Open Dashboard") }
+                            }
+                        }
+                    }
+                    item {
                         Text("RECENT ASSESSMENT HISTORY", style = MaterialTheme.typography.titleMedium)
                         Text("Completed and interrupted local runs are retained in the workspace.", style = MaterialTheme.typography.bodySmall)
                     }
