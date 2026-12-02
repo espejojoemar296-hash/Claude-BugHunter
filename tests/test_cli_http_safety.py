@@ -91,7 +91,7 @@ class HttpGetSafetyTests(unittest.TestCase):
 
         result = cli.http_get("http://example.test/")
 
-        self.assertEqual(result, (0, {}, "response exceeded 5 MiB safety limit"))
+        self.assertEqual(result, (0, {}, f"response exceeded {cli.MAX_HTTP_RESPONSE_BYTES} byte safety limit"))
         response.read.assert_called_once_with(64 * 1024)
         connection_cls.return_value.close.assert_called_once()
 
