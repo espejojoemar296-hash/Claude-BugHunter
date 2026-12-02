@@ -407,31 +407,14 @@ def classes_for_param(name, url=""):
 
 
 def _gau_urls(scope, log):
-    """Passive: gau historical parameterized URLs (in-scope). url -> source."""
-    import subprocess
-    from urllib.parse import urlparse
-    if not which("gau"):
-        log("params: gau not installed — skipping historical param discovery")
-        return {}
-    apexes = set()
-    for s in scope.seeds:
-        h = urlparse(s if "://" in s else "//" + s).hostname
-        if h:
-            apexes.add(".".join(h.split(".")[-2:]))
-    urls = {}
-    for apex in sorted(apexes):
-        try:
-            out = subprocess.run(["gau", apex], capture_output=True, text=True, timeout=120).stdout
-        except Exception:
-            out = ""
-        for u in out.splitlines():
-            u = u.strip()
-            if u and "?" in u and scope.in_scope_host(u):
-                urls.setdefault(u, "gau-historical")
-    log(f"params: gau -> {len(urls)} in-scope parameterized historical URL(s)"
-        + ("" if urls else " (0 — gau likely rate-limited/transient this run; katana below is independent)"))
-    return urls
+    """Disabled until the historical URL provider uses guarded, pinned transport.
 
+    The external gau executable performs its own network requests, which cannot
+    currently be interrupted by BugHunterAI's emergency stop or checked by the
+    repository's destination and response-size guards. Do not launch it.
+    """
+    log("params: gau historical lookup disabled until guarded transport is available")
+    return {}
 
 def _katana_urls(scope, log, depth=2, timeout=150):
     """Disabled until the crawler can share recon's guarded, pinned transport.
