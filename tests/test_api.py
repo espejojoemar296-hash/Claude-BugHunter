@@ -184,10 +184,12 @@ class LocalApiTests(unittest.TestCase):
             (root / "findings").mkdir()
             (root / "findings" / "weak.md").write_text(finding, encoding="utf-8")
             with patch("cbh.api.Path.cwd", return_value=root):
-                status, payload = self.post("/reports/draft", {
-                    "path": "findings/weak.md", "platform": "hackerone",
-                })
-            self.assertEqual(status, 409)
+                with self.assertRaises(HTTPError) as caught:
+                    self.post("/reports/draft", {
+                        "path": "findings/weak.md", "platform": "hackerone",
+                    })
+            self.assertEqual(caught.exception.code, 409)
+            payload = json.loads(caught.exception.read().decode("utf-8"))
             self.assertIn(payload["verdict"], ("DOWNGRADE", "KILL"))
             self.assertFalse((root / "reports").exists())
             self.assertIn("No report draft was created", payload["message"])
