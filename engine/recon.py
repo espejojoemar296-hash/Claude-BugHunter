@@ -28,6 +28,8 @@ _UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
        "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
 
 import gzip
+import ipaddress
+import socket
 import urllib.error
 import urllib.request
 
@@ -60,6 +62,32 @@ def _emergency_stopped():
         return True
 
 
+def _public_destination(url):
+    """Fail closed unless every DNS answer for an HTTP target is globally routable.
+
+    This is a defense-in-depth check before each request/redirect hop. It blocks
+    loopback, private, link-local, reserved and mixed public/private DNS answers.
+    """
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return False
+        if parsed.username or parsed.password:
+            return False
+        host = parsed.hostname
+        try:
+            addresses = [ipaddress.ip_address(host)]
+        except ValueError:
+            infos = socket.getaddrinfo(
+                host, parsed.port or (443 if parsed.scheme == "https" else 80),
+                family=socket.AF_UNSPEC, type=socket.SOCK_STREAM,
+            )
+            addresses = [ipaddress.ip_address(item[4][0]) for item in infos]
+        return bool(addresses) and all(address.is_global for address in addresses)
+    except (OSError, ValueError, TypeError):
+        return False
+
+
 def _walk(fetch_one, url, allow):
     """Follow redirects one hop at a time, only while allow(next) is true.
 
@@ -85,7 +113,7 @@ try:
 
     def _get(url, timeout=20, allow=None):
         def one(u):
-            if _emergency_stopped():
+            if _emergency_stopped() or not _public_destination(u):
                 return 0, None, ("", u, {})
             try:
                 r = _SESS.get(u, timeout=timeout, allow_redirects=False)
@@ -97,7 +125,7 @@ try:
 except ImportError:                          # stdlib fallback
     def _get(url, timeout=20, allow=None):
         def one(u):
-            if _emergency_stopped():
+            if _emergency_stopped() or not _public_destination(u):
                 return 0, None, ("", u, {})
             try:
                 req = urllib.request.Request(u, headers={"User-Agent": _UA, "Accept-Encoding": "gzip"})
