@@ -933,7 +933,9 @@ private fun BugHunterScreen() {
                                 color = if (emergencyStopStatus.contains("ACTIVE")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
                             Button(
                                 onClick = { stopAllNetwork() },
-                                enabled = connected && !busy,
+                                // Emergency stop must remain usable while another UI task is busy.
+                                // It uses its own coroutine and must never be gated by the normal busy flag.
+                                enabled = connected && token.isNotBlank(),
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                             ) { Text("Emergency Stop — All Network Activity") }
