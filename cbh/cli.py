@@ -281,7 +281,17 @@ def http_get(url: str, timeout: int = 5, headers: dict | None = None,
                     if location:
                         if hop >= MAX_HTTP_REDIRECTS:
                             return 0, {}, "redirect limit exceeded"
-                        current = urllib.parse.urljoin(current, location)
+                        next_url = urllib.parse.urljoin(current, location)
+                        old_parts = urllib.parse.urlsplit(current)
+                        new_parts = urllib.parse.urlsplit(next_url)
+                        old_origin = (old_parts.scheme.lower(), (old_parts.hostname or "").lower(),
+                                      old_parts.port or (443 if old_parts.scheme == "https" else 80))
+                        new_origin = (new_parts.scheme.lower(), (new_parts.hostname or "").lower(),
+                                      new_parts.port or (443 if new_parts.scheme == "https" else 80))
+                        if old_origin != new_origin:
+                            headers = {key: value for key, value in (headers or {}).items()
+                                       if key.lower() not in ("authorization", "proxy-authorization", "cookie")}
+                        current = next_url
                         continue
                 body_bytes = response.read(MAX_HTTP_RESPONSE_BYTES + 1)
                 if len(body_bytes) > MAX_HTTP_RESPONSE_BYTES:
