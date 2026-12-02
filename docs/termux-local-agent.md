@@ -64,16 +64,23 @@ the local agent handles its own Termux-side allowlisted jobs.
 
 The Android app stores its API token in Android Keystore-backed encrypted
 storage. It retries a disconnected local API every 15 seconds while the app
-is open. To start the Termux API automatically after an Android reboot, install
-the free **Termux:Boot** companion from the same trusted distribution source as
-Termux, open Termux:Boot once, then run this once from the repository root:
+is open. For automatic API startup after reboot:
+
+1. Install the free **Termux:Boot** companion from the same trusted distribution
+   source as Termux, then open Termux:Boot once.
+2. Pair BugHunterAI with the Termux API once.
+3. In BugHunterAI, open **Settings → Enable Termux:Boot startup**. This
+   authenticated local API action installs the fixed startup link without
+   requiring a shell command.
+
+Alternatively, from the repository root in Termux, run:
 
     bash scripts/install-termux-boot.sh
 
-The installer places a startup link in `~/.termux/boot/`. On device boot, the
-script starts the loopback-only API and restarts it if the process exits. It
-does not open a network port or expose the API outside the device. Launch
-BugHunterAI after reboot; it reconnects using the saved encrypted token.
+Both setup paths install the same startup entry under `~/.termux/boot/`.
+On device boot, it starts the loopback-only API and restarts it if the process
+exits. It does not open a network port or expose the API outside the device.
+Launch BugHunterAI after reboot; it reconnects using the saved encrypted token.
 
 Android may still stop background processes if Termux is force-stopped, the
 device vendor applies aggressive battery management, or Termux:Boot is
