@@ -9,6 +9,12 @@ from cbh import assessment
 
 
 class AssessmentTests(unittest.TestCase):
+    def test_weak_jwt_rule_compiles_and_matches_both_quote_styles(self):
+        rules = {category: pattern for category, pattern, _ in assessment._RULES}
+        pattern = rules["weak_jwt_verification"]
+        self.assertIsNotNone(pattern.search('jwt.decode(token, options={"verify_signature": False})'))
+        self.assertIsNotNone(pattern.search("jwt.decode(token, options={'verify_signature': False})"))
+
     def test_start_rejects_symlinked_assessment_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
