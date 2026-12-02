@@ -54,9 +54,30 @@ class AssessmentTests(unittest.TestCase):
                 state = assessment.status(root)
             self.assertEqual(state["status"], "interrupted")
             self.assertEqual(state["phase"], "interrupted")
-            self.assertIn("Start a new local assessment", state["stop_reason"])
+            self.assertIn("checkpointed", state["stop_reason"])
             persisted = json.loads((job_dir / "state.json").read_text(encoding="utf-8"))
             self.assertEqual(persisted["status"], "interrupted")
+
+    def test_scan_resumes_from_per_file_checkpoint_without_rescanning_completed_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.py").write_text("eval(first_input)\\n", encoding="utf-8")
+            (root / "b.py").write_text("eval(second_input)\\n", encoding="utf-8")
+            assessment._STOP.clear()
+            with patch.object(assessment, "_read_document", wraps=assessment._read_document) as reader:
+                with patch.object(assessment, "_MAX_FILES", 1):
+                    first = assessment._scan(root, "resume-checkpoint")
+                self.assertEqual(first["files_scanned"], 1)
+                self.assertEqual(reader.call_count, 1)
+                with patch.object(assessment, "_MAX_FILES", 10):
+                    resumed = assessment._scan(root, "resume-checkpoint")
+                self.assertEqual(resumed["files_scanned"], 2)
+                self.assertEqual(reader.call_count, 2)
+            self.assertEqual(len(resumed["findings"]), 2)
+            checkpoint = root / ".bughunter-assessments" / "resume-checkpoint" / "scan-checkpoint.json"
+            saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+            self.assertEqual(saved["files_scanned"], 2)
+            self.assertEqual(len(saved["processed"]), 2)
 
     def test_scan_stops_at_wall_clock_budget_and_marks_partial_result(self):
         import tempfile
