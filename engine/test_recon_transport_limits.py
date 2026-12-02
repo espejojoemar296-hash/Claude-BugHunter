@@ -51,5 +51,38 @@ class ReconTransportLimitTests(unittest.TestCase):
         response.close.assert_called_once()
 
 
+    @patch.object(recon, "_public_destination", return_value=True)
+    @patch.object(recon, "_emergency_stopped", return_value=False)
+    def test_probe_returns_status_and_closes_response(self, _stopped, _public):
+        response = self._response([b"safe body"], {"location": "/next"})
+        response.status_code = 302
+        with patch.object(recon._SESS, "get", return_value=response) as get:
+            result = recon._probe("https://example.test/")
+        self.assertEqual(result, (302, "safe body"))
+        get.assert_called_once_with(
+            "https://example.test/", timeout=12,
+            allow_redirects=False, stream=True
+        )
+        response.close.assert_called_once()
+
+    @patch.object(recon, "_public_destination", return_value=True)
+    @patch.object(recon, "_emergency_stopped", return_value=False)
+    def test_probe_rejects_oversized_response(self, _stopped, _public):
+        response = self._response([b"x" * (recon.MAX_RESPONSE_BYTES + 1)])
+        with patch.object(recon._SESS, "get", return_value=response):
+            result = recon._probe("https://example.test/")
+        self.assertEqual(result, (0, ""))
+        response.close.assert_called_once()
+
+    @patch.object(recon, "_public_destination", return_value=True)
+    @patch.object(recon, "_emergency_stopped", return_value=True)
+    def test_probe_obeys_emergency_stop_before_network(self, _stopped, _public):
+        with patch.object(recon._SESS, "get") as get:
+            result = recon._probe("https://example.test/")
+        self.assertEqual(result, (0, ""))
+        get.assert_not_called()
+
+
+
 if __name__ == "__main__":
     unittest.main()
