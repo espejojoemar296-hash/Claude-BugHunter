@@ -291,6 +291,7 @@ private fun BugHunterScreen() {
     var showAllLocalFindings by rememberSaveable { mutableStateOf(false) }
     var findingSearchQuery by rememberSaveable { mutableStateOf("") }
     var triageStatus by rememberSaveable { mutableStateOf("No finding has been triaged from the app yet.") }
+    var reportDraftStatus by rememberSaveable { mutableStateOf("No report draft generated from a finding yet.") }
     val sections = listOf("Dashboard", "Programs", "Workspace", "Findings", "Verification", "Finance", "Reports", "Settings")
     val scope = rememberCoroutineScope()
     val createBackupLauncher = rememberLauncherForActivityResult(
@@ -435,6 +436,40 @@ private fun BugHunterScreen() {
                     result.optString("output", "No triage details returned.")
             } catch (error: Exception) {
                 triageStatus = "Triage failed: " + (error.message ?: "unknown error")
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun generateReportDraft(path: String, platform: String) {
+        if (!connected || token.isBlank() || busy) return
+        busy = true
+        reportDraftStatus = "Generating " + platform + " report draft for " + path + "…"
+        scope.launch {
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    apiPost("/reports/draft", token, JSONObject()
+                        .put("path", path)
+                        .put("platform", platform)
+                        .toString())
+                }
+                val result = JSONObject(response)
+                val draftPath = result.optString("path")
+                if (draftPath.isBlank()) throw IllegalStateException("Termux did not return the saved draft path.")
+                val filePayload = withContext(Dispatchers.IO) {
+                    apiPost("/workspace/file", token, JSONObject().put("path", draftPath).toString())
+                }
+                val file = JSONObject(filePayload)
+                openedFileTitle = file.optString("path")
+                openedFileContent = file.optString("content") +
+                    if (file.optInt("redactions") > 0) "\\n\\n[Security] " + file.optInt("redactions") + " sensitive value(s) redacted." else ""
+                reports = (reports.filterNot { it.path == draftPath } +
+                    WorkspaceFile(draftPath, result.optInt("size"))).sortedBy { it.path }
+                reportDraftStatus = "Draft saved: " + draftPath +
+                    "\\nReview the contents and current program policy before submission. Nothing was submitted."
+            } catch (error: Exception) {
+                reportDraftStatus = "Report draft failed: " + (error.message ?: "unknown error")
             } finally {
                 busy = false
             }
@@ -1188,12 +1223,27 @@ private fun BugHunterScreen() {
                                 onClick = { runFindingTriage(file.path) },
                                 enabled = connected && !busy
                             ) { Text("Run 7-question triage") }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                listOf("hackerone", "bugcrowd", "intigriti", "immunefi").forEach { platform ->
+                                    TextButton(
+                                        onClick = { generateReportDraft(file.path, platform) },
+                                        enabled = connected && !busy
+                                    ) { Text(platform.replaceFirstChar { it.uppercase() }) }
+                                }
+                            }
                         }
                     }
                 }
                 item {
                     Text("FINDING TRIAGE", style = MaterialTheme.typography.titleMedium)
                     Text(triageStatus, style = MaterialTheme.typography.bodySmall)
+                }
+                item {
+                    Text("REPORT GENERATION", style = MaterialTheme.typography.titleMedium)
+                    Text(reportDraftStatus, style = MaterialTheme.typography.bodySmall)
                 }
 
                 item { Text("EVIDENCE", style = MaterialTheme.typography.titleMedium) }
