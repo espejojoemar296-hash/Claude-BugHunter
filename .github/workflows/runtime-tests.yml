@@ -41,6 +41,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
+      - name: Install optional HTTP transport exercised by regression tests
+        run: python -m pip install '.[http]'
       - name: Run deterministic engine self-tests
         run: |
           python engine/agent.py
