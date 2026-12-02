@@ -1048,6 +1048,30 @@ private fun BugHunterScreen() {
                     }
                 }
                 item {
+                    val workflowSteps = listOf(
+                        "Program selected" to selectedProgramName.isNotBlank(),
+                        "Scope imported" to (scopePreview.isNotBlank() && !scopePreview.startsWith("No scope.md found")),
+                        "Target authorization valid" to approvals.any { it.authorizationStatus == "evidence_valid" },
+                        "Reconnaissance completed" to engagementCompleted,
+                        "Findings available to review" to (findings.isNotEmpty() || auditCandidates.isNotEmpty()),
+                        "Report draft saved" to reports.isNotEmpty()
+                    )
+                    Card {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Text("YOUR BOUNTY CHECKLIST", style = MaterialTheme.typography.titleMedium)
+                            Text("These indicators reflect information saved by the app. A checkmark means the app has that record; it does not mean HackerOne accepted a vulnerability or awarded a bounty.", style = MaterialTheme.typography.bodySmall)
+                            workflowSteps.forEach { (label, complete) ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                    Text(if (complete) "✓" else "○", color = if (complete) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(label, style = MaterialTheme.typography.bodyMedium)
+                                    Spacer(Modifier.weight(1f))
+                                    Text(if (complete) "Done" else "Pending", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
                     Card {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("LOCAL ENGINE", style = MaterialTheme.typography.labelLarge)
