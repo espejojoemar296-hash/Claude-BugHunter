@@ -307,7 +307,7 @@ def http_get(url: str, timeout: int = 5, headers: dict | None = None,
                         break
                     body_size += len(chunk)
                     if body_size > max_response_bytes:
-                        return 0, {}, "response exceeded 5 MiB safety limit"
+                        return 0, {}, f"response exceeded {max_response_bytes} byte safety limit"
                     body_chunks.append(chunk)
                 body_bytes = b"".join(body_chunks)
                 return status, response_headers, body_bytes.decode("utf-8", errors="replace")
