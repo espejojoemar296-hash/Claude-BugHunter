@@ -13,8 +13,8 @@ permissions:
 
 jobs:
   instrumentation:
-    # Ubuntu hosted runners may not expose KVM. Android Emulator 37 requires
-    # explicit opt-in to its TCG software CPU fallback when acceleration is off.
+    # Use the lean AOSP image: this UI suite does not need Google Play Services,
+    # and the Google APIs image caused app-startup ANRs under software emulation.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -35,16 +35,14 @@ jobs:
       - name: Run Android emulator instrumentation tests
         timeout-minutes: 35
         uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
-          target: google_apis
+          target: default
           arch: x86_64
           profile: pixel_2
           disable-animations: true
           emulator-boot-timeout: 1200
-          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048
+          emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 -cores 4
           # The action launches each script line in its own shell. Keep the
           # working-directory change, test, and diagnostics in one shell line.
           script: |
