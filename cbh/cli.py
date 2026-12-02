@@ -541,7 +541,7 @@ def cmd_recon(args: argparse.Namespace) -> int:
         subs |= sf
         say(f"  subfinder: {len(sf)} candidates (new: {len(subs) - before})")
     else:
-        say(f"  subfinder: {color('not installed', 'dim')}")
+        say(f"  subfinder: {color('disabled until guarded transport is available', 'dim')}")
     # A certificate can include SANs from unrelated domains. Treat both
     # passive sources as untrusted before resolving or probing candidates.
     candidates = {_recon_hostname(candidate) for candidate in subs}
