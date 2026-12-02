@@ -1705,12 +1705,12 @@ private fun BugHunterScreen() {
                                         selectedProgramName = result.optString("program", selected.name) +
                                             " (" + result.optString("platform", selected.platform) + ")"
                                         selectedProgramProfile = buildString {
-                                            append("Program: ").append(result.optString("program", selected.name)).append("\\n")
-                                            append("Platform: ").append(result.optString("platform", selected.platform)).append("\\n")
-                                            append("Handle: ").append(result.optString("handle", selected.handle)).append("\\n")
-                                            append("Official listing: ").append(selected.url.ifBlank { "Not supplied by the cached dataset" }).append("\\n")
-                                            append("Dataset source: ").append(result.optString("source", "Unknown")).append("\\n")
-                                            append("Submission state: ").append(result.optString("submission_state").ifBlank { "Not specified" }).append("\\n")
+                                            append("Program: ").append(result.optString("program", selected.name)).append("\n")
+                                            append("Platform: ").append(result.optString("platform", selected.platform)).append("\n")
+                                            append("Handle: ").append(result.optString("handle", selected.handle)).append("\n")
+                                            append("Official listing: ").append(selected.url.ifBlank { "Not supplied by the cached dataset" }).append("\n")
+                                            append("Dataset source: ").append(result.optString("source", "Unknown")).append("\n")
+                                            append("Submission state: ").append(result.optString("submission_state").ifBlank { "Not specified" }).append("\n")
                                             append("Scope rules: ").append(inRules).append(" in-scope · ").append(outRules).append(" excluded · ").append(review).append(" needs review")
                                         }
                                         // Carry the imported program context into the authorization

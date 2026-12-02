@@ -345,6 +345,19 @@ class MergeTests(unittest.TestCase):
         self.template = tmpl
         self.merged = si.merge(tmpl, self.program, today="2026-01-01")
 
+    def test_merge_refreshes_generated_program_title_and_import_metadata(self):
+        existing = (
+            "# Scope — Previous Program\n\n"
+            "> Imported from https://hackerone.com/previous on 2026-01-01\n\n"
+            "## In scope\n\n- previous.example.com\n\n"
+            "## Out of scope\n\n- old.example.com\n"
+        )
+        merged = si.merge(existing, self.program, today="2026-01-02")
+        self.assertTrue(merged.startswith(f"# Scope — {self.program.name}\n"))
+        self.assertNotIn("# Scope — Previous Program", merged)
+        self.assertNotIn("https://hackerone.com/previous", merged)
+        self.assertEqual(merged.count("> Imported from "), 1)
+
     def test_merge_matches_standalone_rules_and_keeps_hand_edits(self):
         s = _scope_of(self.merged)
         standalone = _scope_of(si.render(self.program))

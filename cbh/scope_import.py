@@ -932,6 +932,10 @@ def merge(existing, p, today=None):
     if title_at is None:
         head["body"] = [f"# Scope — {p.name or p.handle}", "", src, ""] + head["body"]
     else:
+        # Refresh importer-owned titles when the selected program changes, while
+        # preserving a researcher-authored custom heading such as "# Notes".
+        if head["body"][title_at].strip().startswith("# Scope — "):
+            head["body"][title_at] = f"# Scope — {p.name or p.handle}"
         head["body"][title_at + 1:title_at + 1] = ["", src]
         # collapse the blank lines that insertion may stack up
         body = head["body"]
