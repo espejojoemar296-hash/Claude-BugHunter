@@ -13,8 +13,8 @@ permissions:
 
 jobs:
   instrumentation:
-    # Use the standard Linux hosted runner so the emulator job does not
-    # depend on macOS runner availability or macOS minute allocation.
+    # Ubuntu hosted runners may not expose KVM. Android Emulator 37 requires
+    # explicit opt-in to its TCG software CPU fallback when acceleration is off.
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -35,6 +35,8 @@ jobs:
       - name: Run Android emulator instrumentation tests
         timeout-minutes: 25
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           target: google_apis
