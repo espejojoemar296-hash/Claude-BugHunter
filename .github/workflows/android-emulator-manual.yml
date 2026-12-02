@@ -16,7 +16,7 @@ jobs:
     # Ubuntu hosted runners may not expose KVM. Android Emulator 37 requires
     # explicit opt-in to its TCG software CPU fallback when acceleration is off.
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -33,7 +33,7 @@ jobs:
         working-directory: android-app
         run: gradle assembleDebug assembleDebugAndroidTest
       - name: Run Android emulator instrumentation tests
-        timeout-minutes: 30
+        timeout-minutes: 35
         uses: reactivecircus/android-emulator-runner@v2
         env:
           ANDROID_I_WANT_MY_TCG: "yes"
@@ -43,7 +43,7 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          emulator-boot-timeout: 900
+          emulator-boot-timeout: 1200
           emulator-options: -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 2048
           # The action launches each script line in its own shell. Keep the
           # working-directory change, test, and diagnostics in one shell line.
