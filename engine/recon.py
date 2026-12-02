@@ -112,6 +112,8 @@ def _walk(fetch_one, url, allow):
 try:
     import requests
     _SESS = requests.Session()
+    # Do not inherit ambient HTTP(S)_PROXY/ALL_PROXY settings for target traffic.
+    _SESS.trust_env = False
     _SESS.headers["User-Agent"] = _UA
 
     def _get(url, timeout=20, allow=None):
@@ -123,6 +125,8 @@ try:
                 try:
                     chunks, size = [], 0
                     for chunk in r.iter_content(chunk_size=65536):
+                        if _emergency_stopped():
+                            return 0, None, ("", u, {})
                         if not chunk:
                             continue
                         size += len(chunk)
@@ -513,6 +517,8 @@ def _probe(url, timeout=12, allow=None):
             try:
                 chunks, size = [], 0
                 for chunk in response.iter_content(chunk_size=65536):
+                    if _emergency_stopped():
+                        return 0, None, (0, "")
                     if not chunk:
                         continue
                     size += len(chunk)
