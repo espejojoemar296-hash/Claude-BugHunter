@@ -109,69 +109,25 @@ def _walk(fetch_one, url, allow):
     return result
 
 
-try:
-    import requests
-    _SESS = requests.Session()
-    # Do not inherit ambient HTTP(S)_PROXY/ALL_PROXY settings for target traffic.
-    _SESS.trust_env = False
-    _SESS.headers["User-Agent"] = _UA
+def _pinned_get(url, timeout):
+    """Use the CLI's IP-pinned transport for every live recon GET."""
+    from cbh.cli import http_get
+    return http_get(
+        url, timeout=timeout,
+        headers={"User-Agent": _UA, "Accept-Encoding": "identity"},
+        follow_redirects=False,
+    )
 
-    def _get(url, timeout=20, allow=None):
-        def one(u):
-            if _emergency_stopped() or not _public_destination(u):
-                return 0, None, ("", u, {})
-            try:
-                r = _SESS.get(u, timeout=timeout, allow_redirects=False, stream=True)
-                try:
-                    chunks, size = [], 0
-                    for chunk in r.iter_content(chunk_size=65536):
-                        if _emergency_stopped():
-                            return 0, None, ("", u, {})
-                        if not chunk:
-                            continue
-                        size += len(chunk)
-                        if size > MAX_RESPONSE_BYTES:
-                            return 0, None, ("", u, {})
-                        chunks.append(chunk)
-                    # requests.iter_content transparently decompresses supported
-                    # content encodings, so this cap applies to expanded bytes too.
-                    raw = b"".join(chunks)
-                    body = raw.decode(r.encoding or "utf-8", "replace")
-                    return (r.status_code, r.headers.get("location"),
-                            (body, r.url, {k.lower(): v for k, v in r.headers.items()}))
-                finally:
-                    r.close()
-            except Exception:
-                return 0, None, ("", u, {})
-        return _walk(one, url, allow)
-except ImportError:                          # stdlib fallback
-    def _get(url, timeout=20, allow=None):
-        def one(u):
-            if _emergency_stopped() or not _public_destination(u):
-                return 0, None, ("", u, {})
-            try:
-                req = urllib.request.Request(u, headers={"User-Agent": _UA, "Accept-Encoding": "gzip"})
-                r = _OPENER.open(req, timeout=timeout)
-                try:
-                    data = r.read(MAX_RESPONSE_BYTES + 1)
-                    if len(data) > MAX_RESPONSE_BYTES:
-                        return 0, None, ("", u, {})
-                    if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
-                        with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
-                            data = gz.read(MAX_RESPONSE_BYTES + 1)
-                        if len(data) > MAX_RESPONSE_BYTES:
-                            return 0, None, ("", u, {})
-                    return (r.status, None,
-                            (data.decode("utf-8", "replace"), r.geturl(),
-                             {k.lower(): v for k, v in r.headers.items()}))
-                finally:
-                    r.close()
-            except urllib.error.HTTPError as e:
-                hdrs = {k.lower(): v for k, v in (e.headers or {}).items()}
-                return e.code, hdrs.get("location"), ("", u, hdrs)
-            except Exception:
-                return 0, None, ("", u, {})
-        return _walk(one, url, allow)
+
+def _get(url, timeout=20, allow=None):
+    """Bounded GET; each redirect is separately scope-checked and IP-pinned."""
+    def one(u):
+        if _emergency_stopped():
+            return 0, None, ("", u, {})
+        code, headers, body = _pinned_get(u, timeout)
+        lowered = {key.lower(): value for key, value in headers.items()}
+        return code, lowered.get("location"), (body, u, lowered)
+    return _walk(one, url, allow)
 
 JS_SRC = re.compile(r'<script[^>]+src=["\']([^"\']+\.js[^"\']*)["\']', re.I)
 REL_API = re.compile(
@@ -539,50 +495,15 @@ def _probe(url, timeout=12, allow=None):
 
 
 def prune_inert_params(items, log=print, scope=None):
-    """Drop param items whose ENDPOINT is dead (>=400) or whose PARAM is inert (no effect on the
-    response beyond echoing itself). Deterministic: marker-normalized body-diff vs the no-param
-    baseline — removing the marker first neutralizes the canonical/og:url reflection trap. Keeps
-    only live, processable params. (Active: ~1 request per unique endpoint + 1 per param.)
-
-    With a scope, in-scope redirects (http->https, trailing-slash/canonical) are followed so a live
-    parameterized endpoint behind a redirect is not mis-judged inert and silently dropped."""
-    allow = scope.in_scope_host if scope is not None else None
-    kept, dead, inert, failed, base_cache = [], 0, 0, 0, {}
-    marker = "zq9k7xp"
-    for it in items:
-        base_path = it.get("url", "").split("?", 1)[0]
-        param = it.get("param", "")
-        if base_path not in base_cache:
-            base_cache[base_path] = _probe(base_path, allow=allow)
-        bcode, bbody = base_cache[base_path]
-        if bcode == 0:
-            kept.append(it)                            # probe FAILED (network/curl) — can't judge; keep, don't prune
-            failed += 1
-            continue
-        if bcode >= 400:
-            dead += 1
-            continue                                   # genuinely dead endpoint (real HTTP >= 400)
-        tcode, tbody = _probe(f"{base_path}?{param}={marker}", allow=allow)
-        if tcode == 0:
-            kept.append(it)                            # param probe failed — keep rather than silently drop
-            failed += 1
-            continue
-        if tcode >= 400:
-            dead += 1
-            continue
-        norm = tbody.replace(marker, "")               # strip the param's own echo (canonical/og:url)
-        if abs(len(norm) - len(bbody)) <= 8 and norm[:6000] == bbody[:6000]:
-            inert += 1
-            continue                                   # param ignored — no effect on response
-        kept.append(it)
-    if dead or inert or failed:
-        log(f"params: inertness-prune dropped {dead} dead-endpoint + {inert} inert param(s); "
-            f"kept {failed} unprobeable (probe failed, not judged dead) -> {len(kept)} remain")
-    return kept
-
-
-OPENAPI_PATHS = ["/openapi.json", "/swagger.json", "/api/openapi.json", "/v1/openapi.json",
-                 "/api-docs", "/swagger/v1/swagger.json", "/api/v1/openapi.json"]
+    """Drop param items whose ENDPOINT is dead (>=400def _probe(url, timeout=12, allow=None):
+    """Bounded GET returning (status_code, body); every hop uses pinned transport."""
+    def one(u):
+        if _emergency_stopped():
+            return 0, None, (0, "")
+        code, _headers, body = _pinned_get(u, timeout)
+        return code, None, (code, body)
+    return _walk(one, url, allow)
+      "/api-docs", "/swagger/v1/swagger.json", "/api/v1/openapi.json"]
 
 
 def classes_for_openapi(path, method, op, secured):
@@ -694,70 +615,53 @@ def platform_recon(scope, log=print):
         seen.add(base)
         if not scope.in_scope_host(base):
             continue
-        for wk in WELLKNOWN:
-            code, body = _probe(base + wk, allow=scope.in_scope_host)
-            if code != 200:
-                continue
-            b = body.lstrip()
-            if "firebase/init" in wk and b.startswith("{"):
-                try:
-                    cfg = _json.loads(body)
-                    log(f"platform: {base}{wk} -> Firebase config (projectId={cfg.get('projectId','')}, "
-                        f"bucket={cfg.get('storageBucket','')})")
-                    items.append({"url": base + wk, "param": "", "vuln_class": "info-leak", "source": "platform",
-                                  "note": f"Firebase config disclosed (projectId={cfg.get('projectId','')})"})
-                except Exception:
-                    pass
-            elif ("oauth" in wk or "openid" in wk) and b.startswith("{"):
-                try:
-                    meta = _json.loads(body)
-                    log(f"platform: {base}{wk} -> OAuth/OIDC discovery (issuer={meta.get('issuer','')})")
-                    items.append({"url": base + wk, "param": "", "vuln_class": "info-leak", "source": "platform",
-                                  "note": "OAuth/OIDC discovery exposed"})
-                    for k in ("authorization_endpoint", "token_endpoint", "registration_endpoint"):
-                        if meta.get(k):
-                            items.append({"url": meta[k], "param": "", "vuln_class": "oauth",
-                                          "source": "platform", "note": f"OAuth {k}"})
-                except Exception:
-                    pass
-            elif "robots" in wk:
-                dis = [ln.split(":", 1)[1].strip() for ln in body.splitlines()
-                       if ln.lower().startswith("disallow:") and ln.split(":", 1)[1].strip() not in ("", "/")]
-                if dis:
-                    log(f"platform: {base}/robots.txt disallows {len(dis)} path(s): {', '.join(sorted(set(dis))[:6])}")
-                    for d in sorted(set(dis))[:10]:
-                        items.append({"url": base + d, "param": "", "vuln_class": "info-leak",
-                                      "source": "robots-disallow", "note": "robots-disallowed path"})
-            elif "security.txt" in wk:
-                log(f"platform: {base}{wk} -> security.txt present")
-    return items
+  def auth_enforcement_sweep(spec, base, log=print, junk="zzz-pentest-nonexistent-00000",
+                           *, allow_intrusive=False):
+    """Probe declared-secured GET operations only, using the IP-pinned transport.
 
-
-def openapi_recon(scope, log=print, *, allow_intrusive=False):
-    """If the target exposes an OpenAPI schema, parse it into categorized (path,method,class) work
-    units — the ideal deterministic recon for an API host. Returns already-expanded surface items."""
-    import json as _json
-    items = []
-    for seed in scope.seeds:
-        host = seed.rstrip("/")
-        if "://" not in host:
-            host = "https://" + host
-        if not scope.in_scope_host(host):
-            continue
-        for op_path in OPENAPI_PATHS:
-            code, body = _probe(host + op_path, allow=scope.in_scope_host)
-            if code != 200 or not body.lstrip().startswith("{"):
+    Write operations are always skipped. The legacy allow_intrusive argument is
+    accepted for caller compatibility but cannot enable non-GET network traffic.
+    """
+    import time
+    glob = spec.get("security") not in (None, [])
+    broken, n, skipped_writes = [], 0, 0
+    for path, methods in spec.get("paths", {}).items():
+        for method, op in methods.items():
+            method = method.lower()
+            if method not in ("get", "post", "put", "patch", "delete"):
                 continue
-            try:
-                spec = _json.loads(body)
-            except Exception:
+            if not (("security" in op and op["security"] != []) or ("security" not in op and glob)):
                 continue
-            paths = spec.get("paths")
-            if not paths:
+            if method != "get":
+                skipped_writes += 1
                 continue
-            glob_sec = spec.get("security") not in (None, [])   # `security: []` == public, not secured
-            title = spec.get("info", {}).get("title", "API")
-            noauth = 0
+            url = base + path
+            for pp in op.get("parameters", []):
+                if pp.get("in") == "path":
+                    url = url.replace("{%s}" % pp["name"], junk)
+            url = url.replace("{", "").replace("}", "")
+            query = [f"{pp['name']}={junk}" for pp in op.get("parameters", [])
+                     if pp.get("in") == "query" and pp.get("required")]
+            if query:
+                url += ("&" if "?" in url else "?") + "&".join(query)
+            if _emergency_stopped():
+                log("auth-sweep: emergency stop active — remaining probes skipped")
+                return broken
+            code, _headers, _body = _pinned_get(url, 10)
+            n += 1
+            if code in (200, 201, 202, 204, 422):
+                broken.append({"url": url, "param": "", "vuln_class": "auth-bypass", "source": "auth-sweep",
+                               "note": f"GET {path} -> {code} UNAUTH (declared-secured, NOT enforced)"})
+            time.sleep(0.03)
+    if skipped_writes:
+        log(f"auth-sweep: skipped {skipped_writes} declared-secured write operation(s); "
+            "non-GET probes remain disabled")
+    if broken:
+        log(f"auth-sweep: ⚠ {len(broken)}/{n} declared-secured GET op(s) NOT auth-enforced")
+    else:
+        log(f"auth-sweep: {n}/{n} declared-secured GET op(s) checked")
+    return broken
+ = 0
             for p, methods in paths.items():
                 for m, opn in methods.items():
                     if m not in ("get", "post", "put", "patch", "delete"):
