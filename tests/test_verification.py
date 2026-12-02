@@ -38,6 +38,29 @@ def route(cursor):
             verify_local_findings(root, findings)
             self.assertEqual(findings[0]["verification_status"], "NOT_REPRODUCED")
 
+    def test_non_python_candidate_is_rechecked_against_current_rule(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "app.js"
+            source.write_text("const result = eval(input);\\n", encoding="utf-8")
+            findings = [{"path": "app.js", "line": 1, "category": "dynamic_code_execution"}]
+            verify_local_findings(root, findings)
+            self.assertEqual(findings[0]["verification_status"], "STATICALLY_REPRODUCED")
+            self.assertEqual(findings[0]["verification_method"], "static_line_pattern")
+
+            source.write_text("const result = safeParse(input);\\n", encoding="utf-8")
+            verify_local_findings(root, findings)
+            self.assertEqual(findings[0]["verification_status"], "NOT_REPRODUCED")
+
+    def test_unknown_heuristic_category_is_not_misreported_as_reproduced(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app.js").write_text("const value = 1;\\n", encoding="utf-8")
+            findings = [{"path": "app.js", "line": 1, "category": "future_unregistered_rule"}]
+            verify_local_findings(root, findings)
+            self.assertEqual(findings[0]["verification_status"], "UNVERIFIED")
+            self.assertEqual(findings[0]["verification_method"], "static_line_pattern")
+
     def test_unsafe_finding_path_is_not_opened(self):
         with tempfile.TemporaryDirectory() as tmp:
             findings = [{"path": "../outside.py", "line": 1, "category": "tainted_sql_query"}]
