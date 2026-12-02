@@ -244,7 +244,8 @@ class _PinnedHTTPSConnection(__import__("http.client", fromlist=["HTTPSConnectio
 
 
 def http_get(url: str, timeout: int = 5, headers: dict | None = None,
-             *, follow_redirects: bool = True) -> tuple[int, dict, str]:
+             *, follow_redirects: bool = True,
+             max_response_bytes: int = MAX_HTTP_RESPONSE_BYTES) -> tuple[int, dict, str]:
     """Bounded HTTP GET with emergency-stop, per-hop DNS validation and IP pinning.
 
     Each hop is resolved once; the checked IP is used for the TCP connection,
@@ -252,6 +253,9 @@ def http_get(url: str, timeout: int = 5, headers: dict | None = None,
     verification. Proxy mode is refused because proxy-side DNS cannot be pinned.
     """
     from cbh.safety import emergency_stop_active
+    if (not isinstance(max_response_bytes, int) or isinstance(max_response_bytes, bool)
+            or max_response_bytes < 1 or max_response_bytes > 128 * 1024 * 1024):
+        return 0, {}, "invalid response size limit"
     if emergency_stop_active():
         return 0, {}, "emergency stop active"
     if _HTTP_OPENER is not None:
@@ -298,11 +302,11 @@ def http_get(url: str, timeout: int = 5, headers: dict | None = None,
                 while True:
                     if emergency_stop_active():
                         return 0, {}, "emergency stop active"
-                    chunk = response.read(min(64 * 1024, MAX_HTTP_RESPONSE_BYTES + 1 - body_size))
+                    chunk = response.read(min(64 * 1024, max_response_bytes + 1 - body_size))
                     if not chunk:
                         break
                     body_size += len(chunk)
-                    if body_size > MAX_HTTP_RESPONSE_BYTES:
+                    if body_size > max_response_bytes:
                         return 0, {}, "response exceeded 5 MiB safety limit"
                     body_chunks.append(chunk)
                 body_bytes = b"".join(body_chunks)
