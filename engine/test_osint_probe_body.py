@@ -1,28 +1,26 @@
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from threading import Barrier
 from unittest import TestCase
 from unittest.mock import patch
+from urllib.parse import urlparse
 
 import osint
 
 
 class ProbeBodyTests(TestCase):
-    def test_concurrent_fingerprints_use_their_own_response_body(self):
+    def test_concurrent_fingerprints_use_their_own_guarded_response_body(self):
         barrier = Barrier(2)
-        paths = []
 
-        def curl(command, timeout):
-            body = Path(command[command.index("-o") + 1])
-            paths.append(body)
-            title = command[-1].split("/")[2]
-            body.write_text(f"<title>{title}</title>", encoding="utf-8")
+        def guarded_get(url, timeout):
+            host = urlparse(url).hostname
             barrier.wait(timeout=5)
-            return "HTTP/1.1 200 OK\r\n"
+            return 200, {"Server": "fixture"}, f"<title>{host}</title>"
 
         hosts = ["one.example.test", "two.example.test"]
-        with patch.object(osint, "_run", side_effect=curl), ThreadPoolExecutor(2) as pool:
+        with patch.object(osint, "_transport_get", side_effect=guarded_get), \
+             patch("cbh.safety.emergency_stop_active", return_value=False), \
+             ThreadPoolExecutor(2) as pool:
             results = list(pool.map(osint.probe, hosts))
+
         self.assertEqual([result["title"] for result in results], hosts)
-        self.assertEqual(len(set(paths)), 2)
-        self.assertTrue(all(not path.exists() for path in paths))
+        self.assertEqual([result["server"] for result in results], ["fixture", "fixture"])
