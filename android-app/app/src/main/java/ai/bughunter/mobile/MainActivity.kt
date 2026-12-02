@@ -239,53 +239,54 @@ private fun BugHunterScreen() {
     val context = LocalContext.current.applicationContext
     var token by remember { mutableStateOf("") }
     var connected by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Connect to the Termux engine on this device.") }
+    var status by rememberSaveable { mutableStateOf("Connect to the Termux engine on this device.") }
     var opportunities by remember { mutableStateOf(listOf<Opportunity>()) }
     var selectedOpportunity by remember { mutableStateOf<Opportunity?>(null) }
-    var selectedProgramName by remember { mutableStateOf("") }
+    var selectedOpportunityKey by rememberSaveable { mutableStateOf("") }
+    var selectedProgramName by rememberSaveable { mutableStateOf("") }
     var ledger by remember { mutableStateOf(listOf<LedgerLine>()) }
-    var ledgerAmount by remember { mutableStateOf("") }
-    var ledgerCurrency by remember { mutableStateOf("USD") }
-    var ledgerNote by remember { mutableStateOf("") }
-    var ledgerProgram by remember { mutableStateOf("") }
-    var targetInput by remember { mutableStateOf("") }
-    var scopeFileInput by remember { mutableStateOf("") }
-    var programIdInput by remember { mutableStateOf("") }
-    var programUrlInput by remember { mutableStateOf("") }
-    var policyUrlInput by remember { mutableStateOf("") }
-    var policySnapshotInput by remember { mutableStateOf("") }
-    var authorizedAssetsInput by remember { mutableStateOf("") }
-    var excludedAssetsInput by remember { mutableStateOf("") }
-    var authorizationExpiryInput by remember { mutableStateOf("") }
-    var reviewerInput by remember { mutableStateOf("") }
-    var authorizationConfirmed by remember { mutableStateOf(false) }
-    var discoveryStatus by remember { mutableStateOf("No discovery run yet.") }
+    var ledgerAmount by rememberSaveable { mutableStateOf("") }
+    var ledgerCurrency by rememberSaveable { mutableStateOf("USD") }
+    var ledgerNote by rememberSaveable { mutableStateOf("") }
+    var ledgerProgram by rememberSaveable { mutableStateOf("") }
+    var targetInput by rememberSaveable { mutableStateOf("") }
+    var scopeFileInput by rememberSaveable { mutableStateOf("") }
+    var programIdInput by rememberSaveable { mutableStateOf("") }
+    var programUrlInput by rememberSaveable { mutableStateOf("") }
+    var policyUrlInput by rememberSaveable { mutableStateOf("") }
+    var policySnapshotInput by rememberSaveable { mutableStateOf("") }
+    var authorizedAssetsInput by rememberSaveable { mutableStateOf("") }
+    var excludedAssetsInput by rememberSaveable { mutableStateOf("") }
+    var authorizationExpiryInput by rememberSaveable { mutableStateOf("") }
+    var reviewerInput by rememberSaveable { mutableStateOf("") }
+    var authorizationConfirmed by rememberSaveable { mutableStateOf(false) }
+    var discoveryStatus by rememberSaveable { mutableStateOf("No discovery run yet.") }
     var findings by remember { mutableStateOf(listOf<WorkspaceFile>()) }
     var evidence by remember { mutableStateOf(listOf<WorkspaceFile>()) }
     var reports by remember { mutableStateOf(listOf<WorkspaceFile>()) }
     var approvals by remember { mutableStateOf(listOf<ApprovedTarget>()) }
-    var scopePreview by remember { mutableStateOf("No scope.md found in the project folder.") }
+    var scopePreview by rememberSaveable { mutableStateOf("No scope.md found in the project folder.") }
     var telegramConfigured by remember { mutableStateOf(false) }
-    var engagementStatus by remember { mutableStateOf("No engagement has been run.") }
-    var assessmentStatus by remember { mutableStateOf("No local assessment has been run.") }
-    var emergencyStopStatus by remember { mutableStateOf("Global network stop is not active.") }
+    var engagementStatus by rememberSaveable { mutableStateOf("No engagement has been run.") }
+    var assessmentStatus by rememberSaveable { mutableStateOf("No local assessment has been run.") }
+    var emergencyStopStatus by rememberSaveable { mutableStateOf("Global network stop is not active.") }
     var assessmentRunning by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val latestConnected by rememberUpdatedState(connected)
     val latestBusy by rememberUpdatedState(busy)
     var activeSection by rememberSaveable { mutableStateOf("Dashboard") }
-    var auditSummary by remember { mutableStateOf("No source audit report found.") }
-    var verificationSummary by remember { mutableStateOf("No verification workspaces found.") }
+    var auditSummary by rememberSaveable { mutableStateOf("No source audit report found.") }
+    var verificationSummary by rememberSaveable { mutableStateOf("No verification workspaces found.") }
     var auditCandidates by remember { mutableStateOf(listOf<AuditFinding>()) }
     var localAssessmentFindings by remember { mutableStateOf(listOf<LocalAssessmentFinding>()) }
     var assessmentHistory by remember { mutableStateOf(listOf<AssessmentHistoryItem>()) }
     var openedFileTitle by remember { mutableStateOf<String?>(null) }
-    var openedFileContent by remember { mutableStateOf("") }
-    var backupStatus by remember { mutableStateOf("No backup or restore operation yet.") }
-    var exportPath by remember { mutableStateOf("") }
-    var exportFormat by remember { mutableStateOf("markdown") }
-    var exportStatus by remember { mutableStateOf("") }
-    var showAllLocalFindings by remember { mutableStateOf(false) }
+    var openedFileContent by rememberSaveable { mutableStateOf("") }
+    var backupStatus by rememberSaveable { mutableStateOf("No backup or restore operation yet.") }
+    var exportPath by rememberSaveable { mutableStateOf("") }
+    var exportFormat by rememberSaveable { mutableStateOf("markdown") }
+    var exportStatus by rememberSaveable { mutableStateOf("") }
+    var showAllLocalFindings by rememberSaveable { mutableStateOf(false) }
     var findingSearchQuery by rememberSaveable { mutableStateOf("") }
     val sections = listOf("Dashboard", "Programs", "Workspace", "Findings", "Verification", "Finance", "Settings")
     val scope = rememberCoroutineScope()
@@ -582,6 +583,14 @@ private fun BugHunterScreen() {
                 }
             } finally {
                 busy = false
+            }
+        }
+    }
+
+    LaunchedEffect(opportunities, selectedOpportunityKey) {
+        if (selectedOpportunityKey.isNotBlank() && selectedOpportunity == null) {
+            selectedOpportunity = opportunities.firstOrNull {
+                it.platform + ":" + it.handle == selectedOpportunityKey
             }
         }
     }
@@ -964,7 +973,7 @@ private fun BugHunterScreen() {
                                 Text(item.platform + " · " + item.handle)
                                 Text("Score: " + item.score + if (item.reward.isNotBlank()) " · " + item.reward else "")
                                 if (item.url.isNotBlank()) Text(item.url, style = MaterialTheme.typography.bodySmall)
-                                TextButton(onClick = { selectedOpportunity = item }) { Text("View full program details and scope") }
+                                TextButton(onClick = { selectedOpportunityKey = item.platform + ":" + item.handle; selectedOpportunity = item }) { Text("View full program details and scope") }
                             }
                         }
                     }
@@ -1376,7 +1385,7 @@ private fun BugHunterScreen() {
         }
         selectedOpportunity?.let { selected ->
             AlertDialog(
-                onDismissRequest = { selectedOpportunity = null },
+                onDismissRequest = { selectedOpportunity = null; selectedOpportunityKey = "" },
                 title = { Text(selected.name) },
                 text = {
                     Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
@@ -1390,7 +1399,7 @@ private fun BugHunterScreen() {
                 },
                 confirmButton = {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = { selectedOpportunity = null }) { Text("Close") }
+                        TextButton(onClick = { selectedOpportunity = null; selectedOpportunityKey = "" }) { Text("Close") }
                         TextButton(
                             // Do not silently disable the action when connection state is stale.
                             // Let the request run and surface the concrete API/connection error.
@@ -1438,6 +1447,7 @@ private fun BugHunterScreen() {
                                             " (" + result.optString("platform", selected.platform) + ")"
                                         activeSection = "Workspace"
                                         selectedOpportunity = null
+                                        selectedOpportunityKey = ""
                                         status = if (inRules > 0) {
                                             "Scope " + result.optString("action", "imported") +
                                                 " automatically: " + inRules + " in-scope rule(s), " +
