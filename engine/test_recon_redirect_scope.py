@@ -103,7 +103,7 @@ class AuthSweepRedirectTests(unittest.TestCase):
 
     def test_302_to_login_is_enforcement_not_bypass(self):
         spec = {"security": [{"s": []}], "paths": {"/secure": {"get": {}}}}
-        with patch.object(recon, "_public_destination", return_value=True):
+        with patch("cbh.cli._resolve_public_http_addresses", return_value=["127.0.0.1"]):
             broken = recon.auth_enforcement_sweep(spec, self.base, log=lambda *a, **k: None)
         self.assertEqual(broken, [], "a 302 to /login was graded as broken auth")
 
@@ -140,7 +140,8 @@ class PruneRedirectTests(unittest.TestCase):
     def test_prune_keeps_live_param_behind_in_scope_redirect(self):
         scope = Scope(in_scope=["127.0.0.1"])
         items = [{"url": self.base + "/r?p=FUZZ", "param": "p", "method": "GET", "source": "x"}]
-        kept = recon.prune_inert_params(items, log=lambda *a, **k: None, scope=scope)
+        with patch("cbh.cli._resolve_public_http_addresses", return_value=["127.0.0.1"]):
+            kept = recon.prune_inert_params(items, log=lambda *a, **k: None, scope=scope)
         self.assertEqual(len(kept), 1, "a live param behind an in-scope redirect was pruned")
 
 
@@ -190,13 +191,13 @@ class PublicDestinationTests(unittest.TestCase):
 
     def test_auth_sweep_skips_non_public_destination_before_request(self):
         spec = {"security": [{"s": []}], "paths": {"/secure": {"get": {}}}}
-        with patch.object(recon, "_public_destination", return_value=False):
-            with patch.object(recon._OPENER, "open") as open_request:
+        with patch("cbh.cli._resolve_public_http_addresses", return_value=[]):
+            with patch("cbh.cli._PinnedHTTPConnection") as connection:
                 result = recon.auth_enforcement_sweep(
                     spec, "https://example.test", log=lambda *a, **k: None
                 )
         self.assertEqual(result, [])
-        open_request.assert_not_called()
+        connection.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()
