@@ -488,7 +488,26 @@ def _probe(url, timeout=12, allow=None):
         if _emergency_stopped() or not _public_destination(u):
             return 0, None, (0, "")
         try:
-            response = _SESS.get(
+            try:
+                session = _SESS
+            except NameError:  # stdlib-only installation
+                request = urllib.request.Request(u, headers={"User-Agent": _UA})
+                try:
+                    response = _OPENER.open(request, timeout=timeout)
+                except urllib.error.HTTPError as error:
+                    response = error
+                try:
+                    data = response.read(MAX_RESPONSE_BYTES + 1)
+                    if len(data) > MAX_RESPONSE_BYTES:
+                        return 0, None, (0, "")
+                    code = getattr(response, "status", getattr(response, "code", 0))
+                    location = response.headers.get("Location")
+                    body = data.decode("utf-8", "replace")
+                    return code, location, (code, body)
+                finally:
+                    response.close()
+
+            response = session.get(
                 u, timeout=timeout, allow_redirects=False, stream=True
             )
             try:
@@ -615,6 +634,9 @@ def auth_enforcement_sweep(spec, base, log=print, junk="zzz-pentest-nonexistent-
             data = b"{}" if m in ("post", "put", "patch") else None
             req = urllib.request.Request(url, data=data, method=m.upper(),
                                          headers={"Accept": "application/json", "Content-Type": "application/json"})
+            if _emergency_stopped():
+                log("auth-sweep: emergency stop active — remaining probes skipped")
+                return broken
             if not _public_destination(url):
                 log(f"auth-sweep: skipped non-public or unresolvable destination: {url}")
                 continue
