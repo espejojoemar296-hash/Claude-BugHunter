@@ -710,8 +710,16 @@ def _export_workspace_report(relative_path, output_format):
     relative = Path(relative_path)
     if relative.is_absolute() or ".." in relative.parts or not relative.parts:
         raise ValueError("report path must remain inside reports/ or drafts/")
-    if relative.parts[0] not in {"reports", "drafts"} or relative.suffix.lower() not in {".md", ".txt"}:
-        raise ValueError("only Markdown or text files inside reports/ and drafts/ can be exported")
+    is_assessment_draft = (
+        len(relative.parts) == 3
+        and relative.parts[0] == ".bughunter-assessments"
+        and relative.parts[2] == "report-draft.md"
+    )
+    if (
+        relative.suffix.lower() not in {".md", ".txt"}
+        or (relative.parts[0] not in {"reports", "drafts"} and not is_assessment_draft)
+    ):
+        raise ValueError("only report drafts in reports/, drafts/, or local assessment report-draft.md files can be exported")
     root = Path.cwd().resolve()
     candidate = root / relative
     current = root
