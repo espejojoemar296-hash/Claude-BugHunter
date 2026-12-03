@@ -138,4 +138,21 @@ def discover(platforms=None, search=None, bounty_only=False,
             })
 
     results.sort(key=lambda x: (-x["score"], x["name"].casefold()))
+
+    # Fetch policy pages only for a small top-ranked shortlist. The page fetcher
+    # enforces supported bounty-platform HTTPS domains, redirect limits, size
+    # limits, and the global emergency stop. Failures remain explicitly unverified.
+    from cbh.policy_screen import MAX_CANDIDATES, screen_policy
+    for item in results[:MAX_CANDIDATES]:
+        screened = screen_policy(item.get("url") or "")
+        item.update(screened)
+    for item in results[MAX_CANDIDATES:]:
+        item.update({
+            "policy_status": "not_checked",
+            "policy_checked_at": "",
+            "policy_url": "",
+            "policy_sha256": "",
+            "policy_flags": [],
+            "policy_summary": "Not included in the automatic policy-screening shortlist. Open and review the official policy before proceeding.",
+        })
     return results[:max(1, limit)], warnings
