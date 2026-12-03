@@ -1720,7 +1720,7 @@ private fun BugHunterScreen() {
                             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("VERIFICATION STATUS", style = MaterialTheme.typography.titleMedium)
                                 Text(verificationSummary, style = MaterialTheme.typography.bodySmall)
-                                Text("NOT_TESTED means no verification has been performed. Static-analysis candidates are leads, not confirmed vulnerabilities.",
+                                Text("These counts describe local verification records only. NOT_TESTED means no check has been recorded; a static-analysis candidate is not a confirmed vulnerability. Do not treat this screen as permission to test a live target.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error)
                             }
@@ -1732,7 +1732,7 @@ private fun BugHunterScreen() {
                                 Text("LOCAL ASSESSMENT CONTROL", style = MaterialTheme.typography.titleMedium)
                                 Text(assessmentStatus, style = MaterialTheme.typography.bodySmall)
                                 Text(
-                                    "This scans files stored locally in the Termux project only. It does not scan NBA websites or test bounty targets. The selected program is a label; its policy is not verified by this local scan.",
+                                    "This scans files stored locally in your Termux project only. It does not test a bounty program or confirm a vulnerability on a live target. Selecting a program here is only a label; this local scan does not verify its policy or permission.",
                                     style = MaterialTheme.typography.bodySmall
                                 )
                                 Text("Latest run findings loaded: " + localAssessmentFindings.size)
