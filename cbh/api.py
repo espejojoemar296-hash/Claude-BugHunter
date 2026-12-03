@@ -415,6 +415,26 @@ def _workspace_snapshot():
             except (OSError, UnicodeError, json.JSONDecodeError):
                 approved.append({"file": path.name, "target": "", "scope_file": ""})
 
+    # Include local assessment report drafts in the same list used by the
+    # Android Reports screen. Resolve and bound paths before exposing them.
+    assessment_reports = []
+    assessment_root = root / ".bughunter-assessments"
+    if assessment_root.is_dir() and not assessment_root.is_symlink():
+        for path in sorted(assessment_root.glob("*/report-draft.md"))[-100:]:
+            try:
+                if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
+                    continue
+                resolved = path.resolve()
+                if root not in resolved.parents or resolved.parent.parent != assessment_root.resolve():
+                    continue
+                assessment_reports.append({
+                    "path": resolved.relative_to(root).as_posix(),
+                    "name": path.name,
+                    "size": path.stat().st_size,
+                })
+            except OSError:
+                continue
+
     engagement_reports = []
     engagement_root = Path.home() / ".bughunter-engagements"
     if engagement_root.is_dir():
@@ -495,7 +515,7 @@ def _workspace_snapshot():
         "audit_candidates": audit_candidates,
         "verification_status_counts": verification_counts,
         "evidence": files_in("evidence"),
-        "reports": files_in("reports") + files_in("drafts") + engagement_reports,
+        "reports": files_in("reports") + files_in("drafts") + assessment_reports + engagement_reports,
         "scope": scope,
         "approved_targets": approved,
         "telegram_configured": telegram_configured,
