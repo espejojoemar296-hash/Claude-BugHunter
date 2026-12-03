@@ -875,7 +875,7 @@ def _authorization_policy_preview(policy_url):
             elif tag == "a" and attrs.get("href"):
                 self.active_link = {"href": attrs["href"], "text": ""}
             elif tag in {"p", "br", "div", "li", "h1", "h2", "h3", "tr"}:
-                self.parts.append("\\n")
+                self.parts.append("\n")
 
         def handle_endtag(self, tag):
             tag = tag.lower()
@@ -885,7 +885,7 @@ def _authorization_policy_preview(policy_url):
                 self.links.append(self.active_link)
                 self.active_link = None
             elif tag in {"p", "div", "li", "h1", "h2", "h3", "tr"}:
-                self.parts.append("\\n")
+                self.parts.append("\n")
 
         def handle_data(self, data):
             if not self.hidden and data.strip():
@@ -896,8 +896,8 @@ def _authorization_policy_preview(policy_url):
 
         def text(self):
             value = " ".join(self.parts)
-            value = re.sub(r"[ \\t]+", " ", value)
-            return re.sub(r" *\\n *", "\\n", value).strip()
+            value = re.sub(r"[ \t]+", " ", value)
+            return re.sub(r" *\n *", "\n", value).strip()
 
     start_url = policy_url.strip()
     raw, final_url = _fetch_policy_page(start_url)
@@ -941,7 +941,7 @@ def _authorization_policy_preview(policy_url):
     if len(chosen_text) < 80:
         raise ValueError("program page did not expose readable policy text or a linked policy page; open the official policy in a browser and provide its exact URL")
     if len(chosen_text) > 120000:
-        chosen_text = chosen_text[:120000] + "\\n[Preview truncated at 120,000 characters]"
+        chosen_text = chosen_text[:120000] + "\n[Preview truncated at 120,000 characters]"
     return {
         "fetched": True,
         "policy_url": chosen_url,
