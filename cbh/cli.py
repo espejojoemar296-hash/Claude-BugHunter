@@ -35,6 +35,7 @@ Or run inline:
 """
 from __future__ import annotations
 import argparse
+import ipaddress
 import datetime
 import json
 import os
@@ -175,33 +176,146 @@ def detect_burp() -> str | None:
     return None
 
 
-def http_get(url: str, timeout: int = 5, headers: dict | None = None,
-             *, follow_redirects: bool = True) -> tuple[int, dict, str]:
-    """Stdlib HTTP GET returning (status_code, headers_dict, body_str). Routes
-    through the configured proxy (e.g. Burp) if `configure_http_proxy()` was
-    called. Set follow_redirects=False to observe the first response.
-    Returns (0, {}, error_msg) on failure."""
-    req = urllib.request.Request(url, headers=headers or {})
-    req.cbh_follow_redirects = follow_redirects
-    if _HTTP_OPENER is not None:
-        open_request = _HTTP_OPENER.open
-    elif follow_redirects:
-        open_request = urllib.request.urlopen
-    else:
-        open_request = urllib.request.build_opener(_ObserveRedirect()).open
+MAX_HTTP_RESPONSE_BYTES = 5 * 1024 * 1024
+MAX_HTTP_REDIRECTS = 5
+
+
+def _resolve_public_http_addresses(url: str) -> list[str]:
+    """Resolve one HTTP(S) destination and return only an all-public answer set.
+
+    The returned IP is passed directly to the socket connector. The original
+    hostname remains the HTTP Host header and TLS SNI/certificate name.
+    """
     try:
-        with open_request(req, timeout=timeout) as r:
-            body = r.read().decode("utf-8", errors="replace")
-            return r.status, dict(r.headers), body
-    except urllib.error.HTTPError as e:
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return []
+        if parsed.username or parsed.password:
+            return []
         try:
-            with e:
-                body = e.read().decode("utf-8", errors="replace")
+            addresses = [ipaddress.ip_address(parsed.hostname)]
+        except ValueError:
+            infos = socket.getaddrinfo(
+                parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80),
+                family=socket.AF_UNSPEC, type=socket.SOCK_STREAM,
+            )
+            addresses = [ipaddress.ip_address(item[4][0]) for item in infos]
+        if not addresses or not all(address.is_global for address in addresses):
+            return []
+        return sorted({address.compressed for address in addresses})
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def _public_http_destination(url: str) -> bool:
+    """Compatibility predicate: true only when every DNS answer is public."""
+    return bool(_resolve_public_http_addresses(url))
+
+
+class _PinnedHTTPConnection(__import__("http.client", fromlist=["HTTPConnection"]).HTTPConnection):
+    """HTTP connection whose TCP socket connects to a previously checked IP."""
+    def __init__(self, host, port, pinned_ip, timeout):
+        super().__init__(host, port, timeout=timeout)
+        self._cbh_pinned_ip = pinned_ip
+
+    def connect(self):
+        self.sock = socket.create_connection(
+            (self._cbh_pinned_ip, self.port), self.timeout, self.source_address
+        )
+
+
+class _PinnedHTTPSConnection(__import__("http.client", fromlist=["HTTPSConnection"]).HTTPSConnection):
+    """HTTPS connection pinned to an IP while preserving hostname TLS identity."""
+    def __init__(self, host, port, pinned_ip, timeout):
+        super().__init__(host, port, timeout=timeout)
+        self._cbh_pinned_ip = pinned_ip
+
+    def connect(self):
+        raw_socket = socket.create_connection(
+            (self._cbh_pinned_ip, self.port), self.timeout, self.source_address
+        )
+        try:
+            self.sock = self._context.wrap_socket(
+                raw_socket, server_hostname=self.host
+            )
         except Exception:
-            body = ""
-        return e.code, dict(e.headers or {}), body
-    except Exception as e:
-        return 0, {}, str(e)
+            raw_socket.close()
+            raise
+
+
+def http_get(url: str, timeout: int = 5, headers: dict | None = None,
+             *, follow_redirects: bool = True,
+             max_response_bytes: int = MAX_HTTP_RESPONSE_BYTES) -> tuple[int, dict, str]:
+    """Bounded HTTP GET with emergency-stop, per-hop DNS validation and IP pinning.
+
+    Each hop is resolved once; the checked IP is used for the TCP connection,
+    while the original hostname is retained for Host, TLS SNI and certificate
+    verification. Proxy mode is refused because proxy-side DNS cannot be pinned.
+    """
+    from cbh.safety import emergency_stop_active
+    if (not isinstance(max_response_bytes, int) or isinstance(max_response_bytes, bool)
+            or max_response_bytes < 1 or max_response_bytes > 128 * 1024 * 1024):
+        return 0, {}, "invalid response size limit"
+    if emergency_stop_active():
+        return 0, {}, "emergency stop active"
+    if _HTTP_OPENER is not None:
+        return 0, {}, "configured proxy disabled: destination checks cannot inspect proxy-side DNS"
+    current = url
+    for hop in range(MAX_HTTP_REDIRECTS + 1):
+        if emergency_stop_active():
+            return 0, {}, "emergency stop active"
+        pinned_addresses = _resolve_public_http_addresses(current)
+        if not pinned_addresses:
+            return 0, {}, "blocked non-public or unresolvable destination"
+        try:
+            parsed = urllib.parse.urlsplit(current)
+            if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                return 0, {}, "blocked non-public or unresolvable destination"
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            path = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+            connection_type = _PinnedHTTPSConnection if parsed.scheme == "https" else _PinnedHTTPConnection
+            connection = connection_type(parsed.hostname, port, pinned_addresses[0], timeout)
+            try:
+                connection.request("GET", path, headers=headers or {})
+                response = connection.getresponse()
+                status = response.status
+                response_headers = dict(response.getheaders())
+                if follow_redirects and 300 <= status < 400:
+                    location = response.getheader("Location")
+                    if location:
+                        if hop >= MAX_HTTP_REDIRECTS:
+                            return 0, {}, "redirect limit exceeded"
+                        next_url = urllib.parse.urljoin(current, location)
+                        old_parts = urllib.parse.urlsplit(current)
+                        new_parts = urllib.parse.urlsplit(next_url)
+                        old_origin = (old_parts.scheme.lower(), (old_parts.hostname or "").lower(),
+                                      old_parts.port or (443 if old_parts.scheme == "https" else 80))
+                        new_origin = (new_parts.scheme.lower(), (new_parts.hostname or "").lower(),
+                                      new_parts.port or (443 if new_parts.scheme == "https" else 80))
+                        if old_origin != new_origin:
+                            headers = {key: value for key, value in (headers or {}).items()
+                                       if key.lower() not in ("authorization", "proxy-authorization", "cookie")}
+                        current = next_url
+                        continue
+                body_chunks = []
+                body_size = 0
+                while True:
+                    if emergency_stop_active():
+                        return 0, {}, "emergency stop active"
+                    chunk = response.read(min(64 * 1024, max_response_bytes + 1 - body_size))
+                    if not chunk:
+                        break
+                    body_size += len(chunk)
+                    if body_size > max_response_bytes:
+                        return 0, {}, f"response exceeded {max_response_bytes} byte safety limit"
+                    body_chunks.append(chunk)
+                body_bytes = b"".join(body_chunks)
+                return status, response_headers, body_bytes.decode("utf-8", errors="replace")
+            finally:
+                connection.close()
+        except Exception as error:
+            return 0, {}, str(error)
+    return 0, {}, "redirect limit exceeded"
 
 
 # ============================================================
@@ -244,18 +358,46 @@ def recon_subdomains_via_crtsh(target: str) -> set[str]:
 
 
 def recon_subdomains_via_subfinder(target: str) -> set[str]:
-    if not has_cmd("subfinder"):
+    """Disabled until subfinder can use the guarded transport and stop controls."""
+    from cbh.safety import emergency_stop_active
+    if emergency_stop_active():
         return set()
-    _, out, _ = run_cmd(["subfinder", "-d", target, "-silent"], timeout=60)
-    return {line.strip().lower() for line in out.splitlines() if line.strip()}
+    print(
+        "[info] subfinder disabled until its external network requests can be guarded; "
+        "crt.sh results remain available.",
+        file=sys.stderr, flush=True,
+    )
+    return set()
+
+
+def _filter_public_addresses(addresses: Iterable[str]) -> list[str]:
+    """Fail closed if DNS returns any non-global address.
+
+    This prevents authorized public hostnames that resolve to loopback,
+    private, link-local, reserved, or documentation networks from being
+    used as a path into local infrastructure.
+    """
+    normalized = []
+    try:
+        for value in addresses:
+            address = ipaddress.ip_address(value)
+            if not address.is_global:
+                return []
+            normalized.append(address.compressed)
+    except (ValueError, TypeError):
+        return []
+    return sorted(set(normalized))
 
 
 def recon_resolve(host: str) -> list[str]:
-    """Resolve A records using socket.getaddrinfo (stdlib). Avoids the
-    dnsx/httpx segfault issue documented on macOS arm64."""
+    """Resolve IPv4/IPv6 and reject the entire host if any answer is non-public."""
+    from cbh.safety import emergency_stop_active
+    if emergency_stop_active():
+        return []
     try:
-        infos = socket.getaddrinfo(host, None, family=socket.AF_INET)
-        return sorted(set(i[4][0] for i in infos))
+        infos = socket.getaddrinfo(host, None, family=socket.AF_UNSPEC)
+        addresses = [item[4][0] for item in infos]
+        return _filter_public_addresses(addresses)
     except Exception:
         return []
 
@@ -263,7 +405,12 @@ def recon_resolve(host: str) -> list[str]:
 def recon_http_probe(host: str) -> dict | None:
     """Fast HTTP probe — try https:// first, fall back to http://. Returns
     a record with code/server/title or None if unreachable."""
+    from cbh.safety import emergency_stop_active
+    if emergency_stop_active():
+        return None
     for scheme in ("https", "http"):
+        if emergency_stop_active():
+            return None
         url = f"{scheme}://{host}/"
         code, headers, body = http_get(url, timeout=4, follow_redirects=False)
         if code == 0:
@@ -317,7 +464,11 @@ def cmd_recon(args: argparse.Namespace) -> int:
               file=sys.stderr)
         return 1
     # Require an explicit engagement scope before reconnaissance.
-    scope_path = Path(getattr(args, "scope_file", None) or "scope.md").expanduser().resolve()
+    raw_scope_path = Path(getattr(args, "scope_file", None) or "scope.md").expanduser()
+    if raw_scope_path.is_symlink():
+        print("[error] scope file must not be a symbolic link", file=sys.stderr)
+        return 1
+    scope_path = raw_scope_path.resolve()
     if not scope_path.is_file():
         print(f"[error] scope file not found: {scope_path}", file=sys.stderr)
         return 1
@@ -336,11 +487,30 @@ def cmd_recon(args: argparse.Namespace) -> int:
     for warning in getattr(scope, "warnings", []):
         say(f"[scope warning] {warning}")
 
-    # Fail closed: the root target itself must be explicitly authorized.
-    # Do this before creating output or making any network-related calls.
+    # A scope match alone is not proof of permission. Require fresh, hash-checked
+    # program-policy evidence and an explicit asset-level authorization record.
+    from cbh.safety import emergency_stop_active
+    if emergency_stop_active():
+        print("[error] global emergency stop is active; recon is blocked", file=sys.stderr)
+        return 1
+
+    authorization_file = getattr(args, "authorization_file", None)
+    if not authorization_file:
+        print("[error] authorization evidence is required; scope.md alone is not authorization",
+              file=sys.stderr)
+        return 1
+    # Check the requested target against the local scope before any policy-page
+    # revalidation request. A denied target must cause no outbound request at all.
     reason = scope.reject_reason(target)
     if reason:
         print(f"[error] recon target is out of scope: {reason}", file=sys.stderr)
+        return 1
+
+    try:
+        from cbh.authorization import verify_authorization
+        verify_authorization(authorization_file, target=target, scope_file=scope_path)
+    except Exception as exc:
+        print(f"[error] authorization denied: {exc}", file=sys.stderr)
         return 1
 
     # Clone mode writes under the repo; installed mode writes under the CWD
@@ -371,16 +541,22 @@ def cmd_recon(args: argparse.Namespace) -> int:
         subs |= sf
         say(f"  subfinder: {len(sf)} candidates (new: {len(subs) - before})")
     else:
-        say(f"  subfinder: {color('not installed', 'dim')}")
+        say(f"  subfinder: {color('disabled until guarded transport is available', 'dim')}")
     # A certificate can include SANs from unrelated domains. Treat both
     # passive sources as untrusted before resolving or probing candidates.
     candidates = {_recon_hostname(candidate) for candidate in subs}
-    subs = {
-        host for host in candidates
-        if host is not None
-        and (host == target or host.endswith("." + target))
-        and scope.in_scope_host(host)
-    }
+    authorized_candidates = set()
+    for host in candidates:
+        if host is None or not (host == target or host.endswith("." + target)):
+            continue
+        if not scope.in_scope_host(host):
+            continue
+        try:
+            verify_authorization(authorization_file, target=host, scope_file=scope_path, check_live_policy=False)
+        except Exception:
+            continue
+        authorized_candidates.add(host)
+    subs = authorized_candidates
     if scope.in_scope_host(target):
         subs.add(target)
     (out_dir / "subdomains.txt").write_text("\n".join(sorted(subs)) + "\n", encoding="utf-8")
@@ -1073,29 +1249,43 @@ _Attach the Foundry test file producing the exploit._
 
 def cmd_report(args: argparse.Namespace) -> int:
     finding_path = Path(args.finding)
-    if not finding_path.exists():
-        say(color(f"  finding not found: {finding_path}", "red"))
+    if not finding_path.exists() or finding_path.is_symlink():
+        say(color(f"  finding not found or unsafe: {finding_path}", "red"))
         return 2
     md = parse_finding_metadata(finding_path.read_text(encoding="utf-8"))
     platform = "h1" if args.platform == "hackerone" else args.platform
-    draft = render_report(md, platform, reporter=getattr(args, "reporter", None))
+    reporter = getattr(args, "reporter", None)
+    draft = render_report(md, platform, reporter=reporter)
+    output_format = getattr(args, "format", "markdown")
+    if output_format == "pdf" and not args.out:
+        print("[error] PDF export requires --out <path>", file=sys.stderr)
+        return 1
+    from cbh.reporting import export_report
+    try:
+        exported = export_report(
+            draft, md, platform=platform, reporter=reporter or "",
+            output_format=output_format,
+        )
+    except (ValueError, RuntimeError) as exc:
+        print(f"[error] {exc}", file=sys.stderr)
+        return 1
     if args.out:
         out_path = Path(args.out).resolve()
         cwd = Path.cwd().resolve()
-        # Ancestry check, not str.startswith (which a `<cwd>-evil` sibling bypasses).
         if cwd not in out_path.parents:
-            print("[error] --out path must be within cwd", file=sys.stderr); return 1
+            print("[error] --out path must be within cwd", file=sys.stderr)
+            return 1
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(draft, encoding="utf-8")
-        section(f"report — {args.platform}")
+        if isinstance(exported, bytes):
+            out_path.write_bytes(exported)
+        else:
+            out_path.write_text(exported, encoding="utf-8")
+        section(f"report — {args.platform} ({output_format})")
         say(f"  Draft written: {color(str(out_path), 'bold')}")
-        say()
-        say(color("Next:", "bold"))
-        say("  • Review the draft — every (fill in) needs operator content")
-        say("  • Apply evidence-hygiene before attaching screenshots")
-        say(f"  • Submit on {args.platform}")
+        say("  Redaction is applied to exported content.")
+        say("  Human review is required; no report is submitted automatically.")
     else:
-        print(draft)
+        print(exported)
     return 0
 
 
@@ -1418,6 +1608,8 @@ def main() -> int:
     p_recon.add_argument("--out", help="output directory for recon/<target>/ "
                          "(default: repo recon/ in a clone, ./recon/ when installed)")
     p_recon.add_argument("--scope-file", help="engagement scope.md (default: ./scope.md)")
+    p_recon.add_argument("--authorization-file", required=True,
+                         help="fresh authorization evidence JSON created from the current program policy")
     _add_proxy_args(p_recon)
     p_recon.set_defaults(func=cmd_recon)
 
@@ -1452,6 +1644,8 @@ def main() -> int:
                           help="your platform handle for the Reporter line "
                                "(or set CBH_REPORTER); omitted -> placeholder")
     p_report.add_argument("--out", help="write draft to this path (else print to stdout)")
+    p_report.add_argument("--format", choices=["markdown", "html", "json", "pdf"], default="markdown",
+                          help="export format; PDF requires the optional reportlab dependency")
     p_report.set_defaults(func=cmd_report)
 
     p_hunt = sub.add_parser("hunt", help="discover and rank public bounty programs")

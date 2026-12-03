@@ -1,4 +1,3 @@
-import os
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -24,22 +23,39 @@ class ReconRedirectTests(unittest.TestCase):
             def log_message(self, *args):
                 pass
 
+        previous_opener = cli._HTTP_OPENER
         with HTTPServer(("127.0.0.1", 0), RedirectingHandler) as server:
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
             url = f"http://127.0.0.1:{server.server_port}/start"
             try:
-                with patch.dict(os.environ, {"no_proxy": "127.0.0.1"}):
+                # The local HTTP server is a test fixture, not a target. Permit
+                # this address only inside this test so the production public-IP
+                # guard remains unchanged.
+                with patch.object(cli, "_resolve_public_http_addresses", return_value=["127.0.0.1"]):
                     with patch.object(cli, "_HTTP_OPENER", None):
                         code, headers, _ = cli.http_get(url, follow_redirects=False)
                         self.assertEqual(code, 302)
                         self.assertEqual(headers["Location"], "/destination")
 
-                        # Proxy configuration must preserve the same behavior.
+                        # Proxy mode is intentionally fail-closed: a proxy hides
+                        # its destination DNS resolution from the local guard.
                         cli.configure_http_proxy("http://127.0.0.1:1")
-                        self.assertEqual(cli.http_get(url, follow_redirects=False)[0], 302)
+                        blocked = cli.http_get(url, follow_redirects=False)
+                        self.assertEqual(blocked[0], 0)
+                        self.assertIn("configured proxy disabled", blocked[2])
+
+                    # Direct mode follows only the redirect chain whose every hop
+                    # passes the destination guard.
+                    with patch.object(cli, "_HTTP_OPENER", None):
                         self.assertEqual(cli.http_get(url)[0], 200)
             finally:
+                cli._HTTP_OPENER = previous_opener
                 server.shutdown()
                 thread.join()
-        self.assertEqual(requests, ["/start", "/start", "/start", "/destination"])
+
+        self.assertEqual(requests, ["/start", "/start", "/destination"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -44,6 +44,18 @@ def connect(path=None):
             program TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
         );
     """)
+    # Additive migration for existing installations; existing rows stay readable.
+    columns = {row[1] for row in con.execute("PRAGMA table_info(opportunities)")}
+    for name, declaration in (
+        ("policy_status", "TEXT NOT NULL DEFAULT 'not_checked'"),
+        ("policy_checked_at", "TEXT NOT NULL DEFAULT ''"),
+        ("policy_url", "TEXT NOT NULL DEFAULT ''"),
+        ("policy_sha256", "TEXT NOT NULL DEFAULT ''"),
+        ("policy_flags", "TEXT NOT NULL DEFAULT '[]'"),
+        ("policy_summary", "TEXT NOT NULL DEFAULT 'Policy not checked; human review required.'"),
+    ):
+        if name not in columns:
+            con.execute("ALTER TABLE opportunities ADD COLUMN " + name + " " + declaration)
     return con
 
 
@@ -63,17 +75,28 @@ def record_opportunities(results, path=None):
             added += int(old is None)
             con.execute("""
                 INSERT INTO opportunities
-                (platform,handle,name,url,reward,availability,score,first_seen,last_seen)
-                VALUES (?,?,?,?,?,?,?,?,?)
+                (platform,handle,name,url,reward,availability,score,first_seen,last_seen,
+                 policy_status,policy_checked_at,policy_url,policy_sha256,policy_flags,policy_summary)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(platform,handle) DO UPDATE SET
                 name=excluded.name,url=excluded.url,reward=excluded.reward,
                 availability=excluded.availability,score=excluded.score,
-                last_seen=excluded.last_seen
+                last_seen=excluded.last_seen,
+                policy_status=excluded.policy_status,
+                policy_checked_at=excluded.policy_checked_at,
+                policy_url=excluded.policy_url,
+                policy_sha256=excluded.policy_sha256,
+                policy_flags=excluded.policy_flags,
+                policy_summary=excluded.policy_summary
             """, (
                 platform, handle, str(item.get("name") or handle),
                 str(item.get("url") or ""), str(item.get("reward") or ""),
                 str(item.get("availability") or ""), int(item.get("score") or 0),
-                now, now,
+                now, now, str(item.get("policy_status") or "not_checked"),
+                str(item.get("policy_checked_at") or ""), str(item.get("policy_url") or ""),
+                str(item.get("policy_sha256") or ""),
+                json.dumps(item.get("policy_flags") or [], ensure_ascii=False),
+                str(item.get("policy_summary") or "Policy not checked; human review required."),
             ))
     return added
 
@@ -147,10 +170,11 @@ def notify(title, message):
 
 def scan_approved_targets(approved_dir):
     """Recon only explicit JSON approvals whose targets pass the scope engine."""
-    root = Path(approved_dir).expanduser().resolve()
-    if not root.is_dir():
-        print(f"[approved recon] directory not found: {root}")
+    raw_root = Path(approved_dir).expanduser()
+    if raw_root.is_symlink() or not raw_root.is_dir():
+        print("[approved recon] directory not found or is unsafe")
         return
+    root = raw_root.resolve()
     engine = Path(__file__).resolve().parent.parent / "engine"
     if str(engine) not in sys.path:
         sys.path.insert(0, str(engine))
@@ -164,6 +188,8 @@ def scan_approved_targets(approved_dir):
 
     for config_path in sorted(root.glob("*.json")):
         try:
+            if config_path.is_symlink() or not config_path.is_file():
+                raise ValueError("approved configuration must be a regular file")
             config = json.loads(config_path.read_text(encoding="utf-8"))
             if not isinstance(config, dict):
                 raise ValueError("configuration must be a JSON object")
@@ -171,16 +197,32 @@ def scan_approved_targets(approved_dir):
             scope_value = config.get("scope_file")
             if not target or not isinstance(scope_value, str) or not scope_value.strip():
                 raise ValueError("target and scope_file are required")
-            scope_path = (config_path.parent / scope_value).resolve()
-            if not scope_path.is_file():
-                raise ValueError("scope file does not exist")
+            raw_scope_path = config_path.parent / scope_value
+            if raw_scope_path.is_symlink():
+                raise ValueError("scope file must not be a symbolic link")
+            scope_path = raw_scope_path.resolve()
+            repository_root = config_path.parents[2]
+            if repository_root not in scope_path.parents or not scope_path.is_file():
+                raise ValueError("scope file does not exist inside the repository")
             scope = _scope_from_md(str(scope_path))
             reason = scope.reject_reason(target)
             if reason:
                 raise ValueError(f"scope rejected target: {reason}")
+            authorization_value = config.get("authorization_file")
+            if not isinstance(authorization_value, str) or not authorization_value.strip():
+                raise ValueError("authorization_file missing; scope match is not authorization")
+            raw_authorization_path = config_path.parent / authorization_value
+            if raw_authorization_path.is_symlink():
+                raise ValueError("authorization evidence must not be a symbolic link")
+            authorization_path = raw_authorization_path.resolve()
+            if repository_root not in authorization_path.parents or not authorization_path.is_file():
+                raise ValueError("authorization evidence path is unsafe")
+            from cbh.authorization import verify_authorization
+            verify_authorization(authorization_path, target=target, scope_file=scope_path, check_live_policy=False)
             print(f"[approved recon] starting {target}")
             args = SimpleNamespace(
-                target=target, scope_file=str(scope_path), out=None,
+                target=target, scope_file=str(scope_path),
+                authorization_file=str(authorization_path), out=None,
                 proxy=None, burp=False,
             )
             code = cli.cmd_recon(args)
@@ -200,6 +242,10 @@ def watch(interval=21600, once=False, platforms=None,
     print("No exploitation or automatic report submission.")
     while True:
         try:
+            from cbh.safety import emergency_stop_active
+            if emergency_stop_active():
+                print("[autopilot] global emergency stop is active; network discovery is paused")
+                return
             results, warnings = discover(
                 platforms=selected, refresh=True, limit=1000
             )

@@ -58,9 +58,18 @@ def run_approved_engagement(config_path, *, max_hunts=10, parallel=2,
     model-driven hunt and validation (requires authenticated Claude Code).
     mock=True runs the offline fixture pipeline and never contacts the target.
     """
-    config_path = Path(config_path).expanduser().resolve()
+    raw_config_path = Path(config_path).expanduser()
+    if raw_config_path.is_symlink():
+        raise ValueError("approved target config must not be a symbolic link")
+    config_path = raw_config_path.resolve()
     if not config_path.is_file():
         raise ValueError(f"approved target config not found: {config_path}")
+    if ai_hunt and not mock:
+        raise RuntimeError(
+            "live AI hunting and behavioral validation are disabled until a separately "
+            "hardened sandbox with controlled networking and resource limits is available; "
+            "no target requests were sent"
+        )
     config = json.loads(config_path.read_text(encoding="utf-8"))
     if not isinstance(config, dict):
         raise ValueError("approved target config must be a JSON object")
@@ -68,11 +77,50 @@ def run_approved_engagement(config_path, *, max_hunts=10, parallel=2,
     scope_value = config.get("scope_file")
     if not isinstance(scope_value, str) or not scope_value.strip():
         raise ValueError("approved target config must contain scope_file")
-    scope_file = (config_path.parent / scope_value).resolve()
-    if not scope_file.is_file():
-        raise ValueError(f"scope file not found: {scope_file}")
+    raw_scope_file = config_path.parent / scope_value
+    if raw_scope_file.is_symlink():
+        raise ValueError("scope file must not be a symbolic link")
+    scope_file = raw_scope_file.resolve()
+    repository_root = config_path.parents[2]
+    if repository_root not in scope_file.parents or not scope_file.is_file():
+        raise ValueError("scope file must remain inside the repository")
 
     scope, seeds = _engine_scope(scope_file, config)
+    if not mock:
+        from cbh.safety import emergency_stop_active
+        if emergency_stop_active():
+            raise RuntimeError("global emergency stop is active; network engagement is blocked")
+        authorization_value = config.get("authorization_file")
+        if not isinstance(authorization_value, str) or not authorization_value.strip():
+            raise ValueError("authorization_file is required; scope.md alone is not authorization")
+        raw_authorization_path = config_path.parent / authorization_value
+        if raw_authorization_path.is_symlink():
+            raise ValueError("authorization evidence must not be a symbolic link")
+        authorization_path = raw_authorization_path.resolve()
+        if repository_root not in authorization_path.parents or not authorization_path.is_file():
+            raise ValueError("authorization evidence must remain inside the repository")
+        from cbh.authorization import verify_authorization
+        for index, seed in enumerate(seeds):
+            verify_authorization(
+                authorization_path, target=seed, scope_file=scope_file,
+                check_live_policy=(index == 0),
+            )
+        authorization_record = json.loads(authorization_path.read_text(encoding="utf-8"))
+        # Narrow the engine's live scope to the separately authorized asset list.
+        # Bare host entries become exact-host regex rules; only explicit wildcards,
+        # regexes, and CIDRs retain broader matching semantics.
+        import ipaddress
+        authorized_rules = []
+        for asset in authorization_record["assets_in_scope"]:
+            rule = str(asset).strip()
+            if rule.startswith(("re:", "*.")) or "/" in rule:
+                authorized_rules.append(rule)
+            else:
+                parsed_asset = urlsplit(rule if "://" in rule else "https://" + rule)
+                host = (parsed_asset.hostname or "").lower().rstrip(".")
+                if not host:
+                    raise ValueError("authorization evidence contains an invalid asset")
+                authorized_rules.append("re:^" + re.escape(host) + "$")
     if ai_hunt and not mock and shutil.which("claude") is None:
         raise RuntimeError(
             "AI hunting was requested, but Claude Code is not installed. "
@@ -88,8 +136,9 @@ def run_approved_engagement(config_path, *, max_hunts=10, parallel=2,
     generated_scope = generated_scope_dir / f"{safe_name}-{run_id}.json"
     generated_scope.write_text(json.dumps({
         "name": safe_name,
-        "in_scope": scope.in_scope,
-        "out_of_scope": scope.out_of_scope,
+        "in_scope": authorized_rules if not mock else scope.in_scope,
+        "out_of_scope": (scope.out_of_scope + authorization_record.get("assets_out_of_scope", []))
+            if not mock else scope.out_of_scope,
         "seeds": seeds,
     }, indent=2) + "\n", encoding="utf-8")
 

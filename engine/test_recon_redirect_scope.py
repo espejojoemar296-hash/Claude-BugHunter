@@ -103,7 +103,8 @@ class AuthSweepRedirectTests(unittest.TestCase):
 
     def test_302_to_login_is_enforcement_not_bypass(self):
         spec = {"security": [{"s": []}], "paths": {"/secure": {"get": {}}}}
-        broken = recon.auth_enforcement_sweep(spec, self.base, log=lambda *a, **k: None)
+        with patch("cbh.cli._resolve_public_http_addresses", return_value=["127.0.0.1"]):
+            broken = recon.auth_enforcement_sweep(spec, self.base, log=lambda *a, **k: None)
         self.assertEqual(broken, [], "a 302 to /login was graded as broken auth")
 
 
@@ -139,7 +140,8 @@ class PruneRedirectTests(unittest.TestCase):
     def test_prune_keeps_live_param_behind_in_scope_redirect(self):
         scope = Scope(in_scope=["127.0.0.1"])
         items = [{"url": self.base + "/r?p=FUZZ", "param": "p", "method": "GET", "source": "x"}]
-        kept = recon.prune_inert_params(items, log=lambda *a, **k: None, scope=scope)
+        with patch("cbh.cli._resolve_public_http_addresses", return_value=["127.0.0.1"]):
+            kept = recon.prune_inert_params(items, log=lambda *a, **k: None, scope=scope)
         self.assertEqual(len(kept), 1, "a live param behind an in-scope redirect was pruned")
 
 
@@ -159,6 +161,43 @@ class OpenerNoRedirectTests(unittest.TestCase):
             recon._OPENER.open("http://127.0.0.1:%d/a" % self.port, timeout=5)
         self.assertEqual(cm.exception.code, 302)  # 3xx surfaced, not followed
 
+
+
+class PublicDestinationTests(unittest.TestCase):
+    def test_blocks_loopback_and_private_ip_literals(self):
+        for url in ("http://127.0.0.1/", "http://10.0.0.1/",
+                    "http://192.168.1.1/", "http://[::1]/",
+                    "http://[fc00::1]/"):
+            with self.subTest(url=url):
+                self.assertFalse(recon._public_destination(url))
+
+    def test_blocks_mixed_public_and_private_dns_answers(self):
+        import socket
+        public = (None, None, None, None, ("93.184.216.34", 80))
+        private = (None, None, None, None, ("10.0.0.4", 80))
+        with patch.object(socket, "getaddrinfo", return_value=[public, private]):
+            self.assertFalse(recon._public_destination("https://example.test/"))
+
+    def test_allows_public_dns_answers(self):
+        import socket
+        public = (None, None, None, None, ("93.184.216.34", 443))
+        with patch.object(socket, "getaddrinfo", return_value=[public]):
+            self.assertTrue(recon._public_destination("https://example.test/"))
+
+    def test_rejects_non_http_and_credential_urls(self):
+        self.assertFalse(recon._public_destination("file:///etc/passwd"))
+        self.assertFalse(recon._public_destination("https://user:pass@example.test/"))
+
+
+    def test_auth_sweep_skips_non_public_destination_before_request(self):
+        spec = {"security": [{"s": []}], "paths": {"/secure": {"get": {}}}}
+        with patch("cbh.cli._resolve_public_http_addresses", return_value=[]):
+            with patch("cbh.cli._PinnedHTTPConnection") as connection:
+                result = recon.auth_enforcement_sweep(
+                    spec, "https://example.test", log=lambda *a, **k: None
+                )
+        self.assertEqual(result, [])
+        connection.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

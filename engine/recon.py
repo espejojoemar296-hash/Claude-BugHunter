@@ -18,6 +18,9 @@ heuristic (the agent is reserved for the HUNT phase, where judgment is needed).
 stdlib-only fallback; uses `requests` if available (gzip/redirects handled cleanly).
 """
 import re
+import json
+import os
+from pathlib import Path
 from shutil import which
 from urllib.parse import urljoin, urlparse
 
@@ -25,10 +28,15 @@ _UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
        "(KHTML, like Gecko) Chrome/124.0 Safari/537.36")
 
 import gzip
+import io
+import ipaddress
+import socket
 import urllib.error
 import urllib.request
 
 MAX_REDIRECTS = 5
+# Hard cap for untrusted target responses (also bounds decompressed gzip data).
+MAX_RESPONSE_BYTES = 5 * 1024 * 1024
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -39,6 +47,48 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _emergency_stopped():
+    marker = Path(os.environ.get(
+        "CBH_EMERGENCY_STOP_FILE",
+        str(Path.home() / ".config" / "claude-bughunter" / "emergency-stop.json"),
+    )).expanduser()
+    if not marker.exists():
+        return False
+    try:
+        if marker.is_symlink() or not marker.is_file():
+            return True
+        data = json.loads(marker.read_text(encoding="utf-8"))
+        return not isinstance(data, dict) or data.get("active") is not False
+    except Exception:
+        return True
+
+
+def _public_destination(url):
+    """Fail closed unless every DNS answer for an HTTP target is globally routable.
+
+    This is a defense-in-depth check before each request/redirect hop. It blocks
+    loopback, private, link-local, reserved and mixed public/private DNS answers.
+    """
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            return False
+        if parsed.username or parsed.password:
+            return False
+        host = parsed.hostname
+        try:
+            addresses = [ipaddress.ip_address(host)]
+        except ValueError:
+            infos = socket.getaddrinfo(
+                host, parsed.port or (443 if parsed.scheme == "https" else 80),
+                family=socket.AF_UNSPEC, type=socket.SOCK_STREAM,
+            )
+            addresses = [ipaddress.ip_address(item[4][0]) for item in infos]
+        return bool(addresses) and all(address.is_global for address in addresses)
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def _walk(fetch_one, url, allow):
@@ -59,38 +109,27 @@ def _walk(fetch_one, url, allow):
     return result
 
 
-try:
-    import requests
-    _SESS = requests.Session()
-    _SESS.headers["User-Agent"] = _UA
+def _pinned_get(url, timeout):
+    """Use the CLI's IP-pinned transport for every live recon GET."""
+    from cbh.cli import http_get
+    return http_get(
+        url, timeout=timeout,
+        headers={"User-Agent": _UA, "Accept-Encoding": "identity"},
+        follow_redirects=False,
+    )
 
-    def _get(url, timeout=20, allow=None):
-        def one(u):
-            try:
-                r = _SESS.get(u, timeout=timeout, allow_redirects=False)
-                return (r.status_code, r.headers.get("location"),
-                        (r.text, r.url, {k.lower(): v for k, v in r.headers.items()}))
-            except Exception:
-                return 0, None, ("", u, {})
-        return _walk(one, url, allow)
-except ImportError:                          # stdlib fallback
-    def _get(url, timeout=20, allow=None):
-        def one(u):
-            try:
-                req = urllib.request.Request(u, headers={"User-Agent": _UA, "Accept-Encoding": "gzip"})
-                r = _OPENER.open(req, timeout=timeout)
-                data = r.read()
-                if r.headers.get("Content-Encoding") == "gzip":
-                    data = gzip.decompress(data)
-                return (r.status, None,
-                        (data.decode("utf-8", "replace"), r.geturl(),
-                         {k.lower(): v for k, v in r.headers.items()}))
-            except urllib.error.HTTPError as e:
-                hdrs = {k.lower(): v for k, v in (e.headers or {}).items()}
-                return e.code, hdrs.get("location"), ("", u, hdrs)
-            except Exception:
-                return 0, None, ("", u, {})
-        return _walk(one, url, allow)
+
+def _get(url, timeout=20, allow=None):
+    """Bounded GET; each redirect is separately scope-checked and IP-pinned."""
+    def one(u):
+        if _emergency_stopped():
+            return 0, None, ("", u, {})
+        code, headers, body = _pinned_get(u, timeout)
+        if not code:
+            return 0, None, ("", u, {})
+        lowered = {key.lower(): value for key, value in headers.items()}
+        return code, lowered.get("location"), (body, u, lowered)
+    return _walk(one, url, allow)
 
 JS_SRC = re.compile(r'<script[^>]+src=["\']([^"\']+\.js[^"\']*)["\']', re.I)
 REL_API = re.compile(
@@ -368,76 +407,34 @@ def classes_for_param(name, url=""):
 
 
 def _gau_urls(scope, log):
-    """Passive: gau historical parameterized URLs (in-scope). url -> source."""
-    import subprocess
-    from urllib.parse import urlparse
-    if not which("gau"):
-        log("params: gau not installed — skipping historical param discovery")
-        return {}
-    apexes = set()
-    for s in scope.seeds:
-        h = urlparse(s if "://" in s else "//" + s).hostname
-        if h:
-            apexes.add(".".join(h.split(".")[-2:]))
-    urls = {}
-    for apex in sorted(apexes):
-        try:
-            out = subprocess.run(["gau", apex], capture_output=True, text=True, timeout=120).stdout
-        except Exception:
-            out = ""
-        for u in out.splitlines():
-            u = u.strip()
-            if u and "?" in u and scope.in_scope_host(u):
-                urls.setdefault(u, "gau-historical")
-    log(f"params: gau -> {len(urls)} in-scope parameterized historical URL(s)"
-        + ("" if urls else " (0 — gau likely rate-limited/transient this run; katana below is independent)"))
-    return urls
+    """Disabled until the historical URL provider uses guarded, pinned transport.
 
+    The external gau executable performs its own network requests, which cannot
+    currently be interrupted by BugHunterAI's emergency stop or checked by the
+    repository's destination and response-size guards. Do not launch it.
+    """
+    log("params: gau historical lookup disabled until guarded transport is available")
+    return {}
 
 def _katana_urls(scope, log, depth=2, timeout=150):
-    """Active live crawl (katana, GET-only) -> in-scope URLs. Independent of gau's flakiness."""
-    import subprocess
-    if not which("katana"):
-        log("params: katana not installed — skipping live crawl")
-        return {}
-    urls, crawled = {}, 0
-    for seed in scope.seeds:
-        try:
-            out = subprocess.run(["katana", "-u", seed, "-silent", "-jc", "-d", str(depth),
-                                  "-kf", "all", "-c", "10", "-timeout", "10", "-rl", "100"],
-                                 capture_output=True, text=True, timeout=timeout).stdout
-        except Exception:
-            out = ""
-        for u in out.splitlines():
-            u = u.strip()
-            if u and scope.in_scope_host(u):
-                crawled += 1
-                if "?" in u:
-                    urls.setdefault(u, "katana-crawl")
-    log(f"params: katana live-crawl -> {crawled} in-scope URL(s), {len(urls)} parameterized")
-    return urls
+    """Disabled until the crawler can share recon's guarded, pinned transport.
+
+    Calling an external crawler directly bypasses this module's emergency-stop,
+    response-size and destination checks. Passive URL sources remain available.
+    """
+    log("params: active katana crawl disabled until guarded transport is available")
+    return {}
 
 
 def _probe(url, timeout=12, allow=None):
-    """GET url, return (status_code, body). Status-aware (unlike _get). Redirects are
-    followed one hop at a time only while allow(next) holds; allow=None follows none."""
-    import subprocess
-
+    """Bounded GET returning (status_code, body); every hop uses pinned transport."""
     def one(u):
-        try:
-            out = subprocess.run(
-                ["curl", "-s", "-m", str(timeout), "-w", "\\n__ST__%{http_code}__LOC__%{redirect_url}", u],
-                capture_output=True, text=True, timeout=timeout + 5).stdout
-            if "__ST__" in out:
-                body, meta = out.rsplit("__ST__", 1)
-                st, _, loc = meta.partition("__LOC__")
-                code = int(st.strip()) if st.strip().isdigit() else 0
-                return code, (loc.strip() or None), (code, body)
-            return 0, None, (0, out)
-        except Exception:
+        if _emergency_stopped():
             return 0, None, (0, "")
+        code, headers, body = _pinned_get(u, timeout)
+        lowered = {key.lower(): value for key, value in headers.items()}
+        return code, lowered.get("location"), (code, body if code else "")
     return _walk(one, url, allow)
-
 
 def prune_inert_params(items, log=print, scope=None):
     """Drop param items whose ENDPOINT is dead (>=400) or whose PARAM is inert (no effect on the
@@ -513,23 +510,22 @@ def classes_for_openapi(path, method, op, secured):
 
 def auth_enforcement_sweep(spec, base, log=print, junk="zzz-pentest-nonexistent-00000",
                            *, allow_intrusive=False):
-    """Probe declared-secured operations unauthenticated. By default, probe only GET.
-    Report responses that reach the handler or request validation without authentication.
+    """Probe declared-secured GET operations only, using the IP-pinned transport.
+
+    Write operations are always skipped. The legacy allow_intrusive argument is
+    accepted for caller compatibility but cannot enable non-GET network traffic.
     """
-    import urllib.request
-    import urllib.error
     import time
-    # A global `security: []` means "no auth for the whole API" — treat as NOT secured
-    # (mirror the op-level `!= []` check below), else public ops are wrongly swept as broken-auth.
     glob = spec.get("security") not in (None, [])
     broken, n, skipped_writes = [], 0, 0
     for path, methods in spec.get("paths", {}).items():
-        for m, op in methods.items():
-            if m not in ("get", "post", "put", "patch", "delete"):
+        for method, op in methods.items():
+            method = method.lower()
+            if method not in ("get", "post", "put", "patch", "delete"):
                 continue
             if not (("security" in op and op["security"] != []) or ("security" not in op and glob)):
                 continue
-            if m != "get" and not allow_intrusive:
+            if method != "get":
                 skipped_writes += 1
                 continue
             url = base + path
@@ -537,30 +533,26 @@ def auth_enforcement_sweep(spec, base, log=print, junk="zzz-pentest-nonexistent-
                 if pp.get("in") == "path":
                     url = url.replace("{%s}" % pp["name"], junk)
             url = url.replace("{", "").replace("}", "")
-            q = [f"{pp['name']}={junk}" for pp in op.get("parameters", [])
-                 if pp.get("in") == "query" and pp.get("required")]
-            if q:
-                url += ("&" if "?" in url else "?") + "&".join(q)
-            data = b"{}" if m in ("post", "put", "patch") else None
-            req = urllib.request.Request(url, data=data, method=m.upper(),
-                                         headers={"Accept": "application/json", "Content-Type": "application/json"})
-            try:
-                code = _OPENER.open(req, timeout=10).status   # no-redirect: a 302 to /login grades as itself
-            except urllib.error.HTTPError as e:
-                code = e.code
-            except Exception:
-                code = 0
+            query = [f"{pp['name']}={junk}" for pp in op.get("parameters", [])
+                     if pp.get("in") == "query" and pp.get("required")]
+            if query:
+                url += ("&" if "?" in url else "?") + "&".join(query)
+            if _emergency_stopped():
+                log("auth-sweep: emergency stop active — remaining probes skipped")
+                return broken
+            code, _headers, _body = _pinned_get(url, 10)
             n += 1
-            if code in (200, 201, 202, 204, 422):     # reached the handler/validation unauth = NOT enforced
+            if code in (200, 201, 202, 204, 422):
                 broken.append({"url": url, "param": "", "vuln_class": "auth-bypass", "source": "auth-sweep",
-                               "note": f"{m.upper()} {path} -> {code} UNAUTH (declared-secured, NOT enforced)"})
+                               "note": f"GET {path} -> {code} UNAUTH (declared-secured, NOT enforced)"})
             time.sleep(0.03)
     if skipped_writes:
-        log(f"auth-sweep: skipped {skipped_writes} declared-secured write operation(s) in read-only mode")
+        log(f"auth-sweep: skipped {skipped_writes} declared-secured write operation(s); "
+            "non-GET probes remain disabled")
     if broken:
-        log(f"auth-sweep: ⚠ {len(broken)}/{n} declared-secured op(s) NOT auth-enforced (BROKEN function-level auth)")
+        log(f"auth-sweep: ⚠ {len(broken)}/{n} declared-secured GET op(s) NOT auth-enforced")
     else:
-        log(f"auth-sweep: {n}/{n} declared-secured op(s) correctly enforce auth (401/403) — verified")
+        log(f"auth-sweep: {n}/{n} declared-secured GET op(s) checked")
     return broken
 
 

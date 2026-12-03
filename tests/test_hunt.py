@@ -117,7 +117,12 @@ class HuntTests(unittest.TestCase):
         with patch.object(hunt.si, "load_platform",
                           return_value=(records, "/tmp/cache.json")), \
              patch.object(hunt.si, "program_from_record",
-                          side_effect=fake_program):
+                          side_effect=fake_program), \
+             patch("cbh.policy_screen.screen_policy", return_value={
+                 "policy_status": "fetched_for_review", "policy_checked_at": "",
+                 "policy_url": "", "policy_sha256": "", "policy_flags": [],
+                 "policy_summary": "fixture",
+             }):
             results, warnings = hunt.discover(
                 platforms=["hackerone"], bounty_only=True, limit=10
             )
@@ -137,12 +142,38 @@ class HuntTests(unittest.TestCase):
         with patch.object(hunt.si, "load_platform",
                           return_value=(records, "/tmp/cache.json")), \
              patch.object(hunt.si, "program_from_record",
-                          return_value=SimpleNamespace(entries=[])):
+                          return_value=SimpleNamespace(entries=[])), \
+             patch("cbh.policy_screen.screen_policy", return_value={
+                 "policy_status": "fetched_for_review", "policy_checked_at": "",
+                 "policy_url": "", "policy_sha256": "", "policy_flags": [],
+                 "policy_summary": "fixture",
+             }):
             results, _ = hunt.discover(
                 platforms=["hackerone"], search="beta"
             )
 
         self.assertEqual([r["handle"] for r in results], ["beta"])
+
+    def test_discovery_policy_fetch_is_bounded_to_top_shortlist(self):
+        records = [
+            {"handle": "program-" + str(i), "name": "Program " + str(i),
+             "offers_bounties": True, "submission_state": "open"}
+            for i in range(20)
+        ]
+        with patch.object(hunt.si, "load_platform",
+                          return_value=(records, "/tmp/cache.json")), \
+             patch.object(hunt.si, "program_from_record",
+                          return_value=SimpleNamespace(entries=[])), \
+             patch("cbh.policy_screen.screen_policy", return_value={
+                 "policy_status": "fetched_for_review", "policy_checked_at": "",
+                 "policy_url": "", "policy_sha256": "", "policy_flags": [],
+                 "policy_summary": "fixture",
+             }) as screen:
+            results, _ = hunt.discover(platforms=["hackerone"], limit=20)
+        self.assertEqual(len(results), 20)
+        self.assertEqual(screen.call_count, 12)
+        self.assertEqual(results[0]["policy_status"], "fetched_for_review")
+        self.assertEqual(results[-1]["policy_status"], "not_checked")
 
 
 if __name__ == "__main__":

@@ -240,7 +240,7 @@ class Engine:
             except Exception as e:
                 self.eng.log(f"metrics: ranking skipped ({e})")
         path = os.path.join(self.eng.dir, "arsenal.md")
-        open(path, "w", encoding="utf-8").write("\n".join(lines))
+        Path(path).write_text("\n".join(lines), encoding="utf-8")
         self.eng.log(f"map: wrote arsenal map -> {path}  ← focus your 20% here (or run --hunt to auto-test)")
 
     # ---------------- parallel runner ----------------
