@@ -299,6 +299,40 @@ class LocalApiTests(unittest.TestCase):
                         self.assertNotIn(b"user@example.com", body)
                         self.assertIn("attachment;", response.headers.get("Content-Disposition", ""))
 
+    def test_report_export_route_supports_only_local_assessment_report_drafts(self):
+        import tempfile
+        from pathlib import Path
+        from urllib.parse import quote
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report_dir = root / ".bughunter-assessments" / "run-1"
+            report_dir.mkdir(parents=True)
+            report = report_dir / "report-draft.md"
+            report.write_text("# Assessment draft\\napi_key=supersecretvalue", encoding="utf-8")
+            other = report_dir / "notes.md"
+            other.write_text("# Private notes", encoding="utf-8")
+            with patch("cbh.api.Path.cwd", return_value=root):
+                request = Request(
+                    self.base + "/reports/export?path=" +
+                    quote(".bughunter-assessments/run-1/report-draft.md") + "&format=markdown",
+                    headers={"Authorization": "Bearer test-secret"},
+                )
+                with urlopen(request, timeout=3) as response:
+                    body = response.read()
+                    self.assertEqual(response.status, 200)
+                    self.assertIn(b"[REDACTED]", body)
+                    self.assertNotIn(b"supersecretvalue", body)
+                bad_request = Request(
+                    self.base + "/reports/export?path=" +
+                    quote(".bughunter-assessments/run-1/notes.md") + "&format=markdown",
+                    headers={"Authorization": "Bearer test-secret"},
+                )
+                with self.assertRaises(HTTPError) as caught:
+                    urlopen(bad_request, timeout=3)
+                self.assertEqual(caught.exception.code, 400)
+
     def test_report_export_route_reports_missing_optional_pdf_dependency(self):
         import tempfile
         from pathlib import Path
