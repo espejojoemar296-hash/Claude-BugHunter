@@ -318,6 +318,15 @@ def _import_selected_program_scope(platform, handle):
         "submission_state": record.get("submission_state"),
         "summary": summary,
         "preview": rendered[:5000],
+        # Imported scope candidates are not authorization attestations.
+        "assets_in_scope_candidates": [
+            entry.raw for entry in program.entries
+            if entry.side == "in" and entry.status == "rule"
+        ],
+        "assets_out_of_scope_candidates": [
+            entry.raw for entry in program.entries
+            if entry.side == "out" and entry.status == "rule"
+        ],
     }
 
 
