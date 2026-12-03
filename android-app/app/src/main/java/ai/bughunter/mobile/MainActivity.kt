@@ -886,7 +886,27 @@ private fun BugHunterScreen() {
                     apiPost("/targets/approve", token, approvalBody)
                 }
                 val result = JSONObject(response)
-                status = "Policy evidence verified. Authorized target saved: " + result.optString("file")
+                val approvedConfig = result.optString("file")
+                if (approvedConfig.isBlank()) {
+                    throw IllegalStateException("Target approval was saved without a runnable configuration file.")
+                }
+                // The operator has just explicitly confirmed authorization and the
+                // backend has revalidated policy, scope, expiry, and exact target.
+                // Start only the existing non-intrusive, scope-enforced recon pipeline.
+                try {
+                    val startResponse = withContext(Dispatchers.IO) {
+                        apiPost("/engagement/run", token,
+                            JSONObject().put("config", approvedConfig).toString())
+                    }
+                    val started = JSONObject(startResponse).optBoolean("started")
+                    if (!started) throw IllegalStateException("Termux did not confirm that reconnaissance started.")
+                    engagementStatus = "Started: " + approvedConfig
+                    status = "Authorization verified. Exact target approved and safe scope reconnaissance started."
+                } catch (startError: Exception) {
+                    status = "Target approved, but reconnaissance did not start: " +
+                        (startError.message ?: "unknown error") +
+                        ". You can retry from the approved target in Workspace."
+                }
                 targetInput = ""
                 scopeFileInput = ""
                 programIdInput = ""
@@ -1590,14 +1610,14 @@ private fun BugHunterScreen() {
                                 Checkbox(checked = authorizationConfirmed, onCheckedChange = { authorizationConfirmed = it })
                                 Text("I verified the current program policy and am authorized to test these exact assets.")
                             }
-                            Text("The app stores a policy snapshot and integrity-protected evidence. Scope matching alone never grants permission. Recon remains blocked until this evidence is valid.",
+                            Text("The app stores a policy snapshot and integrity-protected evidence. Scope matching alone never grants permission. When you confirm authorization below, BugHunterAI verifies the exact target and automatically starts its non-intrusive, scope-enforced reconnaissance. No exploit or destructive testing is performed.",
                                 style = MaterialTheme.typography.bodySmall)
                             Button(
                                 onClick = { approveTarget() },
                                 enabled = connected && !busy && authorizationConfirmed &&
                                     targetInput.isNotBlank() && scopeFileInput.isNotBlank(),
                                 modifier = Modifier.fillMaxWidth()
-                            ) { Text("Save policy evidence & approve exact target") }
+                            ) { Text("CONFIRM AUTHORIZATION, APPROVE & START RECON") }
                         }
                     }
                 }
