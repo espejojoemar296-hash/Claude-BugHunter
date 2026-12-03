@@ -18,6 +18,7 @@ from urllib.parse import urlparse, parse_qs, urlsplit
 
 from cbh import automation
 from cbh import assessment
+from cbh import workflow
 
 _JOB_LOCK = threading.Lock()
 _JOB = {"status": "idle"}
@@ -1032,6 +1033,8 @@ def make_handler(token: str):
                     self._send(200, dict(_JOB))
             elif route == "/assessment/status":
                 self._send(200, assessment.status())
+            elif route == "/workflow/status":
+                self._send(200, workflow.status())
             elif route == "/assessment/history":
                 self._send(200, {"assessments": assessment.history()})
             else:
@@ -1235,6 +1238,33 @@ def make_handler(token: str):
                     self._send(200, _read_workspace_file(data.get("path")))
                 except (ValueError, TypeError, UnicodeError, json.JSONDecodeError, OSError) as exc:
                     self._send(400, {"error": str(exc)[:240]})
+                return
+            if route == "/workflow/start":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length < 1 or length > 4096:
+                        raise ValueError("invalid request size")
+                    data = json.loads(self.rfile.read(length).decode("utf-8"))
+                    if not isinstance(data, dict):
+                        raise ValueError("JSON body must be an object")
+                    started, state = workflow.start(data.get("root"), data.get("program"))
+                    if not started:
+                        self._send(409, {"error": "a complete workflow is already running", "workflow": state})
+                    else:
+                        self._send(202, {"started": True, "workflow": state})
+                except (ValueError, TypeError, UnicodeError, json.JSONDecodeError, OSError) as exc:
+                    self._send(400, {"error": str(exc)[:240]})
+                return
+            if route == "/workflow/stop":
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if length < 0 or length > 1024:
+                        raise ValueError("invalid request size")
+                    if length:
+                        self.rfile.read(length)
+                    self._send(200, {"stop_requested": True, "workflow": workflow.stop()})
+                except (ValueError, TypeError, OSError) as exc:
+                    self._send(400, {"error": str(exc)[:200]})
                 return
             if route == "/assessment/start":
                 try:
