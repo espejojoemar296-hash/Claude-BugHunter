@@ -1997,11 +1997,11 @@ private fun BugHunterScreen() {
                                         val outCandidates = result.optJSONArray("assets_out_of_scope_candidates")
                                         authorizedAssetsInput = if (inCandidates != null) {
                                             (0 until inCandidates.length()).map { inCandidates.optString(it) }
-                                                .filter { it.isNotBlank() }.distinct().joinToString("\\n")
+                                                .filter { it.isNotBlank() }.distinct().joinToString("\n")
                                         } else ""
                                         excludedAssetsInput = if (outCandidates != null) {
                                             (0 until outCandidates.length()).map { outCandidates.optString(it) }
-                                                .filter { it.isNotBlank() }.distinct().joinToString("\\n")
+                                                .filter { it.isNotBlank() }.distinct().joinToString("\n")
                                         } else ""
                                         targetInput = ""
                                         authorizationExpiryInput = ""
