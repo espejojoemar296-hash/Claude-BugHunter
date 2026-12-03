@@ -116,6 +116,24 @@ class LocalApiTests(unittest.TestCase):
         self.assertEqual(len(payload["sha256"]), 64)
         fetch.assert_called_once_with("https://hackerone.com/programs/example")
 
+    def test_authorization_policy_preview_follows_same_platform_policy_link(self):
+        from cbh.api import _authorization_policy_preview
+
+        listing = b"""<html><body><h1>Example program</h1>
+        <a href="/programs/example/policy">Program policy</a></body></html>"""
+        policy = b"""<html><body><h1>Current policy</h1>
+        <p>Only the explicitly listed production assets are eligible for testing.</p>
+        <p>Denial of service, phishing, and social engineering are prohibited.</p></body></html>"""
+        with patch("cbh.authorization._fetch_policy_page", side_effect=[
+            (listing, "https://hackerone.com/programs/example"),
+            (policy, "https://hackerone.com/programs/example/policy"),
+        ]) as fetch:
+            payload = _authorization_policy_preview("https://hackerone.com/programs/example")
+        self.assertTrue(payload["fetched"])
+        self.assertEqual(payload["policy_url"], "https://hackerone.com/programs/example/policy")
+        self.assertIn("Only the explicitly listed", payload["policy_snapshot"])
+        self.assertEqual(fetch.call_count, 2)
+
     def test_authorization_policy_preview_rejects_empty_or_invalid_requests(self):
         for payload in ({}, {"policy_url": ""}, {"policy_url": "http://example.com/policy"}):
             with self.subTest(payload=payload):
