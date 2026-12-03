@@ -302,6 +302,8 @@ private fun BugHunterScreen() {
     var telegramConfigured by remember { mutableStateOf(false) }
     var engagementStatus by rememberSaveable { mutableStateOf("No engagement has been run.") }
     var assessmentStatus by rememberSaveable { mutableStateOf("No local assessment has been run.") }
+    var workflowStatus by rememberSaveable { mutableStateOf("Ready. Start one complete run when the engine is connected.") }
+    var workflowReport by rememberSaveable { mutableStateOf("") }
     var emergencyStopStatus by rememberSaveable { mutableStateOf("Global network stop is not active.") }
     var assessmentRunning by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -1005,6 +1007,39 @@ private fun BugHunterScreen() {
         }
     }
 
+    fun startEverything() {
+        if (token.isBlank() || !connected) { status = "Connect the Termux engine first."; return }
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val body = JSONObject().put("program", selectedProgramName).toString()
+                withContext(Dispatchers.IO) { apiPost("/workflow/start", token, body) }
+                workflowStatus = "Running all safe stages…"
+                for (attempt in 0 until 660) {
+                    delay(1000)
+                    val job = withContext(Dispatchers.IO) { JSONObject(apiCall("/workflow/status", token)) }
+                    val state = job.optString("status")
+                    workflowStatus = job.optString("phase", state).replace('_', ' ') + " · " + job.optInt("progress") + "%"
+                    if (state == "completed") {
+                        workflowStatus = "Complete. Final review report is ready."
+                        workflowReport = job.optString("report")
+                        val risk = job.optJSONObject("legal_risk")
+                        if (risk != null) workflowStatus += " Legal/policy review: " + risk.optString("level")
+                        break
+                    }
+                    if (state == "failed" || state == "stopped") {
+                        workflowStatus = state.uppercase() + ": " + job.optString("error", job.optString("stop_reason"))
+                        break
+                    }
+                }
+                refresh()
+            } catch (error: Exception) {
+                workflowStatus = "Workflow could not start or status could not be read: " + (error.message ?: "unknown error")
+            } finally { busy = false }
+        }
+    }
+
     fun stopAssessment() {
         if (token.isBlank()) return
         scope.launch {
@@ -1066,104 +1101,19 @@ private fun BugHunterScreen() {
             ) {
                 if (activeSection == "Dashboard") {
                 item {
-                    val nextApprovedTarget = approvals.firstOrNull {
-                        it.authorizationStatus == "evidence_valid" && it.scopePreview.isNotBlank()
-                    }
-                    val engagementRunning = engagementStatus.startsWith("Running:") || engagementStatus.startsWith("Started:")
-                    val engagementCompleted = engagementStatus.startsWith("Completed:")
-                    val nextSection = when {
-                        !connected -> "Dashboard"
-                        opportunities.isEmpty() || selectedProgramName.isBlank() -> "Programs"
-                        approvals.none { it.authorizationStatus == "evidence_valid" && it.scopePreview.isNotBlank() } -> "Workspace"
-                        engagementRunning -> "Workspace"
-                        engagementCompleted -> "Findings"
-                        findings.isNotEmpty() -> "Findings"
-                        reports.isNotEmpty() -> "Reports"
-                        else -> "Workspace"
-                    }
-                    val nextTitle = when {
-                        !connected -> "Connect BugHunterAI"
-                        opportunities.isEmpty() -> "Find a bounty program"
-                        selectedProgramName.isBlank() -> "Choose a bounty program"
-                        nextApprovedTarget == null -> "Review scope and approve a target"
-                        engagementRunning -> "Reconnaissance is running"
-                        engagementCompleted -> "Review reconnaissance results"
-                        findings.isNotEmpty() -> "Review potential findings"
-                        reports.isNotEmpty() -> "Review your report draft"
-                        else -> "Start permitted reconnaissance"
-                    }
-                    val nextHelp = when {
-                        !connected -> "Connect the local Termux engine first. Your work stays on this device."
-                        opportunities.isEmpty() -> "Discover available programs. Then choose a program and check its current official policy."
-                        selectedProgramName.isBlank() -> "Open Programs, choose your program, and select IMPORT SCOPE."
-                        nextApprovedTarget == null -> "Open Workspace. Read the current HackerOne policy, complete the authorization evidence, and approve only an exact in-scope asset."
-                        engagementRunning -> "The approved-target workflow is running. Refresh the connection to check its latest status."
-                        engagementCompleted -> "Reconnaissance has completed. Review its leads in Findings; these are not confirmed vulnerabilities."
-                        findings.isNotEmpty() -> "Inspect each lead, verify evidence, and prepare a report only for a genuine issue."
-                        reports.isNotEmpty() -> "Open Reports to review the draft. You must submit it yourself through HackerOne."
-                        else -> "Run the saved, policy-checked reconnaissance job for the approved target."
-                    }
-                    val nextButton = when {
-                        !connected -> "Connect now"
-                        opportunities.isEmpty() -> "Discover programs"
-                        selectedProgramName.isBlank() -> "Open Programs"
-                        nextApprovedTarget == null -> "Open Workspace"
-                        engagementRunning -> "Refresh status"
-                        engagementCompleted || findings.isNotEmpty() -> "Open Findings"
-                        reports.isNotEmpty() -> "Open Reports"
-                        else -> "Start scope reconnaissance"
-                    }
                     Card {
-                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("START HERE · GUIDED BOUNTY WORKFLOW", style = MaterialTheme.typography.labelLarge)
-                            Text(nextTitle, style = MaterialTheme.typography.titleLarge)
-                            Text(nextHelp, style = MaterialTheme.typography.bodyMedium)
-                            Button(
-                                onClick = {
-                                    when {
-                                        !connected -> refresh()
-                                        opportunities.isEmpty() -> startDiscovery()
-                                        selectedProgramName.isBlank() -> activeSection = "Programs"
-                                        nextApprovedTarget == null -> activeSection = "Workspace"
-                                        engagementRunning -> refresh()
-                                        engagementCompleted || findings.isNotEmpty() -> activeSection = "Findings"
-                                        reports.isNotEmpty() -> activeSection = "Reports"
-                                        else -> startEngagement(nextApprovedTarget.file)
-                                    }
-                                },
-                                enabled = !busy,
-                                modifier = Modifier.fillMaxWidth()
-                            ) { Text(nextButton) }
-                            Text(
-                                "Safety: only approved targets can run scope recon. Findings are leads, not confirmed bugs. Report submission and payout remain HackerOne account actions.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-                item {
-                    val checklistEngagementCompleted = engagementStatus.startsWith("Completed:")
-                    val workflowSteps = listOf(
-                        "Program selected" to selectedProgramName.isNotBlank(),
-                        "Scope imported" to (scopePreview.isNotBlank() && !scopePreview.startsWith("No scope.md found")),
-                        "Target authorization valid" to approvals.any { it.authorizationStatus == "evidence_valid" },
-                        "Reconnaissance completed" to checklistEngagementCompleted,
-                        "Findings available to review" to (findings.isNotEmpty() || auditCandidates.isNotEmpty()),
-                        "Report draft saved" to reports.isNotEmpty()
-                    )
-                    Card {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Text("YOUR BOUNTY CHECKLIST", style = MaterialTheme.typography.titleMedium)
-                            Text("These indicators reflect information saved by the app. A checkmark means the app has that record; it does not mean HackerOne accepted a vulnerability or awarded a bounty.", style = MaterialTheme.typography.bodySmall)
-                            workflowSteps.forEach { (label, complete) ->
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                    Text(if (complete) "✓" else "○", color = if (complete) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text(label, style = MaterialTheme.typography.bodyMedium)
-                                    Spacer(Modifier.weight(1f))
-                                    Text(if (complete) "Done" else "Pending", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("ONE-BUTTON COMPLETE RUN", style = MaterialTheme.typography.titleLarge)
+                            Text("Starts the local assessment, checks saved authorization, runs only permitted reconnaissance, then creates one final legitimacy, potential, and legal/policy risk report. Unapproved or unclear targets are skipped automatically.", style = MaterialTheme.typography.bodyMedium)
+                            Text(workflowStatus, style = MaterialTheme.typography.bodyMedium)
+                            Button(onClick = { startEverything() }, enabled = connected && !busy, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (busy) "RUNNING — PLEASE WAIT" else "START EVERYTHING")
                             }
+                            if (workflowReport.isNotBlank()) {
+                                Text("Final report: " + workflowReport, style = MaterialTheme.typography.bodySmall)
+                                OutlinedButton(onClick = { activeSection = "Reports" }, modifier = Modifier.fillMaxWidth()) { Text("Open final report in Reports") }
+                            }
+                            Text("Scores are automated estimates, not legal advice, confirmed exploitability, bounty acceptance, or payout guarantees. Submission remains manual.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
