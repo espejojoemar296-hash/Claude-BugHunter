@@ -851,9 +851,10 @@ def _opportunity_details(rows):
     return result
 
 def _authorization_policy_preview(policy_url):
-    """Fetch a supported program policy over the hardened HTTPS transport for in-app review."""
+    """Fetch the current program page and, when linked, its dedicated policy page."""
     from html.parser import HTMLParser
-    from cbh.authorization import _fetch_policy_page, _sha256
+    from urllib.parse import urljoin, urlsplit
+    from cbh.authorization import _fetch_policy_page, _sha256, ALLOWED_POLICY_DOMAINS
 
     if not isinstance(policy_url, str) or not policy_url.strip() or len(policy_url) > 2048:
         raise ValueError("policy_url must be a supported HTTPS program policy URL")
@@ -862,43 +863,93 @@ def _authorization_policy_preview(policy_url):
         def __init__(self):
             super().__init__(convert_charrefs=True)
             self.parts = []
+            self.links = []
+            self.active_link = None
             self.hidden = 0
 
         def handle_starttag(self, tag, attrs):
-            if tag.lower() in {"script", "style", "noscript", "svg"}:
+            tag = tag.lower()
+            attrs = dict(attrs)
+            if tag in {"script", "style", "noscript", "svg"}:
                 self.hidden += 1
-            elif tag.lower() in {"p", "br", "div", "li", "h1", "h2", "h3", "tr"}:
-                self.parts.append("\n")
+            elif tag == "a" and attrs.get("href"):
+                self.active_link = {"href": attrs["href"], "text": ""}
+            elif tag in {"p", "br", "div", "li", "h1", "h2", "h3", "tr"}:
+                self.parts.append("\\n")
 
         def handle_endtag(self, tag):
-            if tag.lower() in {"script", "style", "noscript", "svg"} and self.hidden:
+            tag = tag.lower()
+            if tag in {"script", "style", "noscript", "svg"} and self.hidden:
                 self.hidden -= 1
-            elif tag.lower() in {"p", "div", "li", "h1", "h2", "h3", "tr"}:
-                self.parts.append("\n")
+            elif tag == "a" and self.active_link is not None:
+                self.links.append(self.active_link)
+                self.active_link = None
+            elif tag in {"p", "div", "li", "h1", "h2", "h3", "tr"}:
+                self.parts.append("\\n")
 
         def handle_data(self, data):
             if not self.hidden and data.strip():
-                self.parts.append(data.strip())
+                value = data.strip()
+                self.parts.append(value)
+                if self.active_link is not None:
+                    self.active_link["text"] += " " + value
 
-    raw, final_url = _fetch_policy_page(policy_url.strip())
-    decoded = raw.decode("utf-8", errors="replace")
+        def text(self):
+            value = " ".join(self.parts)
+            value = re.sub(r"[ \\t]+", " ", value)
+            return re.sub(r" *\\n *", "\\n", value).strip()
+
+    start_url = policy_url.strip()
+    raw, final_url = _fetch_policy_page(start_url)
     extractor = TextExtractor()
-    extractor.feed(decoded)
-    snapshot = re.sub(r"[ \t]+", " ", " ".join(extractor.parts))
-    snapshot = re.sub(r" *\n *", "\n", snapshot).strip()
-    if len(snapshot) < 80:
-        raise ValueError("policy page returned too little readable text; open the official page and provide a readable policy snapshot")
-    if len(snapshot) > 120000:
-        snapshot = snapshot[:120000] + "\n[Preview truncated at 120,000 characters]"
+    extractor.feed(raw.decode("utf-8", errors="replace"))
+
+    # A program listing is not necessarily its policy page. Follow only links
+    # explicitly labelled or routed as policy/rules/scope, and only on the
+    # same approved platform host. Bound attempts to avoid crawling.
+    source_host = (urlsplit(final_url).hostname or "").lower()
+    candidates = []
+    for link in extractor.links:
+        label = (link["text"] + " " + link["href"]).lower()
+        if not any(word in label for word in ("policy", "rules", "scope", "security")):
+            continue
+        candidate = urljoin(final_url, link["href"])
+        parsed = urlsplit(candidate)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or host != source_host:
+            continue
+        if not any(host == domain or host.endswith("." + domain) for domain in ALLOWED_POLICY_DOMAINS):
+            continue
+        if candidate not in candidates:
+            candidates.append(candidate)
+        if len(candidates) >= 12:
+            break
+
+    chosen_raw, chosen_url, chosen_text = raw, final_url, extractor.text()
+    for candidate in candidates:
+        try:
+            candidate_raw, candidate_url = _fetch_policy_page(candidate)
+            candidate_parser = TextExtractor()
+            candidate_parser.feed(candidate_raw.decode("utf-8", errors="replace"))
+            candidate_text = candidate_parser.text()
+            if len(candidate_text) >= 80:
+                chosen_raw, chosen_url, chosen_text = candidate_raw, candidate_url, candidate_text
+                break
+        except (ValueError, OSError, RuntimeError):
+            continue
+
+    if len(chosen_text) < 80:
+        raise ValueError("program page did not expose readable policy text or a linked policy page; open the official policy in a browser and provide its exact URL")
+    if len(chosen_text) > 120000:
+        chosen_text = chosen_text[:120000] + "\\n[Preview truncated at 120,000 characters]"
     return {
         "fetched": True,
-        "policy_url": final_url,
-        "policy_snapshot": snapshot,
-        "sha256": _sha256(raw),
-        "bytes": len(raw),
-        "message": "Policy fetched for review. Confirm the current scope, exclusions, and rules yourself before recording authorization.",
+        "policy_url": chosen_url,
+        "policy_snapshot": chosen_text,
+        "sha256": _sha256(chosen_raw),
+        "bytes": len(chosen_raw),
+        "message": "Current policy page fetched for review. Confirm current scope, exclusions, and rules yourself before recording authorization.",
     }
-
 
 def make_handler(token: str):
     class Handler(BaseHTTPRequestHandler):
