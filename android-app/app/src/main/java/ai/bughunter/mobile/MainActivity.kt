@@ -100,6 +100,32 @@ private fun formatOpportunityDetails(item: JSONObject): String {
     val out = StringBuilder()
     out.append("Reward: ").append(item.optString("reward", "Not published")).append("\n")
     out.append("Availability: ").append(item.optString("availability", "Unverified")).append("\n")
+    val policyStatus = item.optString("policy_status", "not_checked")
+    val policyLabel = when (policyStatus) {
+        "fetched_for_review" -> "FETCHED — HUMAN REVIEW REQUIRED"
+        "unverified" -> "UNVERIFIED — DO NOT ASSUME PERMISSION"
+        "not_checked" -> "NOT CHECKED — OUTSIDE AUTOMATIC SHORTLIST"
+        else -> policyStatus.uppercase()
+    }
+    out.append("AUTOMATIC POLICY SCREEN: ").append(policyLabel).append("\n")
+    if (item.optString("policy_checked_at").isNotBlank()) {
+        out.append("Policy checked: ").append(item.optString("policy_checked_at")).append("\n")
+    }
+    if (item.optString("policy_summary").isNotBlank()) {
+        out.append(item.optString("policy_summary")).append("\n")
+    }
+    val policyFlags = item.optJSONArray("policy_flags")
+    if (policyFlags != null && policyFlags.length() > 0) {
+        out.append("Policy topics to review:\n")
+        for (i in 0 until minOf(policyFlags.length(), 8)) {
+            val flag = policyFlags.optJSONObject(i) ?: continue
+            val matches = flag.optJSONArray("matches")
+            val phrases = if (matches == null) "" else (0 until minOf(matches.length(), 8))
+                .joinToString(", ") { matches.optString(it) }
+            out.append("• ").append(flag.optString("category")).append(": ")
+                .append(phrases).append("\n")
+        }
+    }
     out.append("Scope source: ").append(details.optString("scope_source")).append("\n")
     val cache = details.optJSONObject("scope_cache")
     if (cache != null) {
