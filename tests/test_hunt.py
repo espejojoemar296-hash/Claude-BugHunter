@@ -117,7 +117,12 @@ class HuntTests(unittest.TestCase):
         with patch.object(hunt.si, "load_platform",
                           return_value=(records, "/tmp/cache.json")), \
              patch.object(hunt.si, "program_from_record",
-                          side_effect=fake_program):
+                          side_effect=fake_program), \
+             patch("cbh.policy_screen.screen_policy", return_value={
+                 "policy_status": "fetched_for_review", "policy_checked_at": "",
+                 "policy_url": "", "policy_sha256": "", "policy_flags": [],
+                 "policy_summary": "fixture",
+             }):
             results, warnings = hunt.discover(
                 platforms=["hackerone"], bounty_only=True, limit=10
             )
@@ -137,7 +142,12 @@ class HuntTests(unittest.TestCase):
         with patch.object(hunt.si, "load_platform",
                           return_value=(records, "/tmp/cache.json")), \
              patch.object(hunt.si, "program_from_record",
-                          return_value=SimpleNamespace(entries=[])):
+                          return_value=SimpleNamespace(entries=[])), \
+             patch("cbh.policy_screen.screen_policy", return_value={
+                 "policy_status": "fetched_for_review", "policy_checked_at": "",
+                 "policy_url": "", "policy_sha256": "", "policy_flags": [],
+                 "policy_summary": "fixture",
+             }):
             results, _ = hunt.discover(
                 platforms=["hackerone"], search="beta"
             )
