@@ -787,6 +787,12 @@ def _opportunity_details(rows):
     result = []
     for row in rows:
         item = dict(row)
+        try:
+            item["policy_flags"] = json.loads(item.get("policy_flags") or "[]")
+            if not isinstance(item["policy_flags"], list):
+                item["policy_flags"] = []
+        except (TypeError, ValueError):
+            item["policy_flags"] = []
         platform, handle = str(item.get("platform") or ""), str(item.get("handle") or "")
         rec = by_platform.get(platform, {}).get(handle)
         details = {
