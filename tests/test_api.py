@@ -922,6 +922,33 @@ class LocalApiTests(unittest.TestCase):
 
         self.assertEqual(snapshot["approved_targets"], [])
 
+
+    def test_workspace_snapshot_lists_local_assessment_report_drafts(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from cbh.api import _workspace_snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report_dir = root / ".bughunter-assessments" / "run-123"
+            report_dir.mkdir(parents=True)
+            (report_dir / "report-draft.md").write_text(
+                "# Local assessment draft\\n", encoding="utf-8"
+            )
+            outside = root / "outside.md"
+            outside.write_text("private", encoding="utf-8")
+            linked_dir = root / ".bughunter-assessments" / "run-linked"
+            linked_dir.mkdir()
+            (linked_dir / "report-draft.md").symlink_to(outside)
+            with patch("cbh.api.Path.cwd", return_value=root), patch("cbh.api.Path.home", return_value=root):
+                snapshot = _workspace_snapshot()
+
+        report_paths = [item["path"] for item in snapshot["reports"]]
+        self.assertIn(".bughunter-assessments/run-123/report-draft.md", report_paths)
+        self.assertNotIn(".bughunter-assessments/run-linked/report-draft.md", report_paths)
+
+
 class TermuxBootInstallTests(unittest.TestCase):
     def test_boot_installer_is_idempotent_and_uses_repository_supervisor(self):
         import tempfile
