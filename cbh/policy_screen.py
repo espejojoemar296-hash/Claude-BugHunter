@@ -75,7 +75,7 @@ def screen_policy(url: str) -> dict:
         raw, final_url = _fetch_policy_page(url)
         parser = _PolicyText()
         parser.feed(raw.decode("utf-8", errors="replace"))
-        text = re.sub(r"\\s+", " ", " ".join(parser.parts)).strip()[:MAX_TEXT]
+        text = re.sub(r"\s+", " ", " ".join(parser.parts)).strip()[:MAX_TEXT]
         if len(text) < 80:
             raise ValueError("policy page contained too little readable text")
         lowered = text.casefold()
