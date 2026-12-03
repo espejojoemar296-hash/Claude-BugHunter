@@ -1736,6 +1736,23 @@ private fun BugHunterScreen() {
                                     style = MaterialTheme.typography.bodySmall
                                 )
                                 Text("Latest run findings loaded: " + localAssessmentFindings.size)
+                                Text(
+                                    "Latest run verification: " +
+                                        localAssessmentFindings.count { it.verificationStatus == "STATICALLY_REPRODUCED" } + " static patterns reproduced · " +
+                                        localAssessmentFindings.count { it.verificationStatus == "NOT_REPRODUCED" } + " not reproduced · " +
+                                        localAssessmentFindings.count { it.verificationStatus == "UNVERIFIED" } + " unverified · " +
+                                        localAssessmentFindings.count { it.verificationStatus == "STOPPED" } + " stopped",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    "A reproduced static pattern only confirms that the source still matches a rule. It does not prove the issue is exploitable, affect a live service, or qualify for a bounty.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                OutlinedButton(
+                                    onClick = { activeSection = "Findings" },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Review assessment findings") }
                                 Button(
                                     onClick = { startAssessment() },
                                     enabled = connected && !busy && !assessmentRunning,
