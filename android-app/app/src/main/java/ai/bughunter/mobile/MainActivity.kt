@@ -1898,6 +1898,7 @@ private fun BugHunterScreen() {
                                 busy = true
                                 status = "Selection tapped. Connecting to Termux to import " + selected.name + "…"
                                 scope.launch {
+                                    var fetchPolicyAfterImport = false
                                     try {
                                         val requestBody = JSONObject()
                                             .put("platform", selected.platform)
@@ -1929,16 +1930,23 @@ private fun BugHunterScreen() {
                                         scopePreview = importedPreview
                                         val importedProgramName = result.optString("program", selected.name) +
                                             " (" + result.optString("platform", selected.platform) + ")"
+                                        // Every selection refreshes the policy snapshot. A cached scope
+                                        // import is reference data only and must not carry old authorization.
                                         if (selectedProgramName != importedProgramName) {
-                                            // Never carry authorization evidence or target approvals
-                                            // from a previously selected program into a new program.
-                                            policySnapshotInput = ""
-                                            authorizationConfirmed = false
-                                            policyUrlInput = selected.url
-                                            policyPreviewStatus = "Program changed. Fetch and review its current policy before authorization."
                                             targetInput = ""
                                             authorizedAssetsInput = ""
                                             excludedAssetsInput = ""
+                                            authorizationExpiryInput = ""
+                                            reviewerInput = ""
+                                        }
+                                        policySnapshotInput = ""
+                                        authorizationConfirmed = false
+                                        policyUrlInput = selected.url
+                                        fetchPolicyAfterImport = selected.url.isNotBlank()
+                                        policyPreviewStatus = if (fetchPolicyAfterImport) {
+                                            "Program imported. Automatically fetching its current official page for your review…"
+                                        } else {
+                                            "Program imported, but no official URL was supplied. Add the official policy URL before authorization."
                                         }
                                         selectedProgramName = importedProgramName
                                         selectedProgramProfile = buildString {
@@ -1972,12 +1980,15 @@ private fun BugHunterScreen() {
                                     } finally {
                                         busy = false
                                     }
+                                    if (fetchPolicyAfterImport) {
+                                        fetchPolicyPreview()
+                                    }
                                 }
                             },
                             enabled = !busy,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(if (busy) "Importing scope…" else "SELECT PROGRAM & IMPORT SCOPE")
+                            Text(if (busy) "Importing scope…" else "SELECT PROGRAM, IMPORT SCOPE & FETCH POLICY")
                         }
                         OutlinedButton(
                             onClick = { selectedOpportunity = null; selectedOpportunityKey = "" },
