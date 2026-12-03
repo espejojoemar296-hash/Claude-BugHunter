@@ -1520,7 +1520,7 @@ private fun BugHunterScreen() {
                     Card {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("YOUR BOUNTY JOB FOLDER", style = MaterialTheme.typography.titleMedium)
-                            Text("Use this page after selecting a program. First read its current HackerOne policy. Then confirm the exact asset is in scope, save the policy evidence below, and approve that asset. Recon stays locked until the authorization evidence is valid.", style = MaterialTheme.typography.bodySmall)
+                            Text("Use this page after selecting a program. First read the current program policy. Then confirm the exact asset is in scope, save the policy evidence below, and approve that asset. Recon stays locked until the authorization evidence is valid.", style = MaterialTheme.typography.bodySmall)
                             Text("Imported program data helps organize scope, but it is not permission to test. Never approve a target based only on a company name or an automatically discovered subdomain.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -1550,7 +1550,7 @@ private fun BugHunterScreen() {
                     Card {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("STEP 1 · CONFIRM ONE ALLOWED TARGET", style = MaterialTheme.typography.titleMedium)
-                            Text("Enter the exact host or application that the program lists as eligible. The program identifier and scope file are filled from your selection when available.", style = MaterialTheme.typography.bodySmall)
+                            Text("Choose one exact asset from the imported in-scope candidates below, then verify it against the live policy. Imported candidates are not permission to test. The program identifier and scope file are filled from your selection.", style = MaterialTheme.typography.bodySmall)
                             OutlinedTextField(
                                 value = targetInput, onValueChange = { targetInput = it },
                                 label = { Text("Target host or URL") },
@@ -1558,7 +1558,7 @@ private fun BugHunterScreen() {
                             )
                             OutlinedTextField(
                                 value = scopeFileInput, onValueChange = { scopeFileInput = it },
-                                label = { Text("Reviewed scope file (e.g. scopes/program.md)") },
+                                label = { Text("Imported scope file (review before use)") },
                                 modifier = Modifier.fillMaxWidth(), singleLine = true
                             )
                             OutlinedTextField(
@@ -1591,21 +1591,21 @@ private fun BugHunterScreen() {
                             Text("The fetched policy text is shown below for your review. If the page requires login or loads content dynamically, fetch may fail; do not proceed using stale cached data.")
                             OutlinedTextField(
                                 value = policySnapshotInput, onValueChange = { policySnapshotInput = it },
-                                label = { Text("Current HackerOne policy text (paste here)") },
+                                label = { Text("Fetched current program policy text (review before use)") },
                                 modifier = Modifier.fillMaxWidth(), minLines = 4, maxLines = 8
                             )
                             OutlinedTextField(
                                 value = authorizedAssetsInput, onValueChange = { authorizedAssetsInput = it },
-                                label = { Text("Explicitly authorized assets (one per line; exact hosts)") },
+                                label = { Text("In-scope asset candidates from dataset (review; not authorization)") },
                                 modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 5
                             )
                             OutlinedTextField(
                                 value = excludedAssetsInput, onValueChange = { excludedAssetsInput = it },
-                                label = { Text("Explicitly excluded assets (one per line)") },
+                                label = { Text("Out-of-scope asset candidates from dataset (review)") },
                                 modifier = Modifier.fillMaxWidth(), minLines = 1, maxLines = 4
                             )
                             Text("STEP 3 · RECORD REVIEWER AND EXPIRY", style = MaterialTheme.typography.titleSmall)
-                            Text("Enter the expiry stated by the applicable authorization evidence. Do not guess a date or extend permission beyond the program rules.", style = MaterialTheme.typography.bodySmall)
+                            Text("These two fields require your real authorization record and reviewer identity; the app will not invent them. Do not guess an expiry date or extend permission beyond the program rules.", style = MaterialTheme.typography.bodySmall)
                             OutlinedTextField(
                                 value = authorizationExpiryInput, onValueChange = { authorizationExpiryInput = it },
                                 label = { Text("Authorization expiry (include timezone)") },
