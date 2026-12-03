@@ -1823,7 +1823,10 @@ private fun BugHunterScreen() {
                 },
                 confirmButton = {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        if (openedFileTitle?.let { it.startsWith("reports/") || it.startsWith("drafts/") } == true) {
+                        if (openedFileTitle?.let {
+                            it.startsWith("reports/") || it.startsWith("drafts/") ||
+                                (it.startsWith(".bughunter-assessments/") && it.endsWith("/report-draft.md"))
+                        } == true) {
                             listOf("markdown", "html", "json", "pdf").forEach { format ->
                                 TextButton(onClick = {
                                     exportPath = openedFileTitle ?: ""
