@@ -804,7 +804,17 @@ private fun BugHunterScreen() {
     }
 
     fun fetchPolicyPreview() {
-        if (!connected || token.isBlank() || busy) return
+        // Program selection has already completed an authenticated API request. Do not
+        // gate this follow-up fetch on the separately refreshed health/connected flag:
+        // that flag can lag behind selection and silently skip policy retrieval.
+        if (token.isBlank() || busy) {
+            policyPreviewStatus = if (token.isBlank()) {
+                "Policy fetch blocked: reconnect to the Termux engine first."
+            } else {
+                "Policy fetch is already running."
+            }
+            return
+        }
         if (policyUrlInput.isBlank()) {
             policyPreviewStatus = "Enter the official program policy URL first."
             return
