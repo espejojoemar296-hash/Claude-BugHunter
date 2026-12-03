@@ -1974,7 +1974,7 @@ private fun BugHunterScreen() {
                                         policyUrlInput = selected.url
                                         fetchPolicyAfterImport = selected.url.isNotBlank()
                                         policyPreviewStatus = if (fetchPolicyAfterImport) {
-                                            "Program imported. Automatically fetching its current official page for your review…"
+                                            "Scope imported. Loading the program page for policy review; imported assets are candidates only, not authorization."
                                         } else {
                                             "Program imported, but no official URL was supplied. Add the official policy URL before authorization."
                                         }
@@ -1993,7 +1993,22 @@ private fun BugHunterScreen() {
                                         scopeFileInput = result.optString("scope_file", "scope.md")
                                         programIdInput = selected.platform + ":" + selected.handle
                                         if (selected.url.isNotBlank()) programUrlInput = selected.url
-                                        if (selected.url.isNotBlank() && policyUrlInput.isBlank()) policyUrlInput = selected.url
+                                        val inCandidates = result.optJSONArray("assets_in_scope_candidates")
+                                        val outCandidates = result.optJSONArray("assets_out_of_scope_candidates")
+                                        authorizedAssetsInput = if (inCandidates != null) {
+                                            (0 until inCandidates.length()).map { inCandidates.optString(it) }
+                                                .filter { it.isNotBlank() }.distinct().joinToString("\\n")
+                                        } else ""
+                                        excludedAssetsInput = if (outCandidates != null) {
+                                            (0 until outCandidates.length()).map { outCandidates.optString(it) }
+                                                .filter { it.isNotBlank() }.distinct().joinToString("\\n")
+                                        } else ""
+                                        targetInput = ""
+                                        authorizationExpiryInput = ""
+                                        reviewerInput = ""
+                                        // The program listing is only a starting point for policy review.
+                                        // Imported assets remain candidates, never proof of authorization.
+                                        policyUrlInput = selected.url
                                         activeSection = "Workspace"
                                         selectedOpportunity = null
                                         selectedOpportunityKey = ""
