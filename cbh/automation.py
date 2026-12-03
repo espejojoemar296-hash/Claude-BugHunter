@@ -44,6 +44,18 @@ def connect(path=None):
             program TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
         );
     """)
+    # Additive migration for existing installations; existing rows stay readable.
+    columns = {row[1] for row in con.execute("PRAGMA table_info(opportunities)")}
+    for name, declaration in (
+        ("policy_status", "TEXT NOT NULL DEFAULT 'not_checked'"),
+        ("policy_checked_at", "TEXT NOT NULL DEFAULT ''"),
+        ("policy_url", "TEXT NOT NULL DEFAULT ''"),
+        ("policy_sha256", "TEXT NOT NULL DEFAULT ''"),
+        ("policy_flags", "TEXT NOT NULL DEFAULT '[]'"),
+        ("policy_summary", "TEXT NOT NULL DEFAULT 'Policy not checked; human review required.'"),
+    ):
+        if name not in columns:
+            con.execute("ALTER TABLE opportunities ADD COLUMN " + name + " " + declaration)
     return con
 
 
@@ -63,17 +75,28 @@ def record_opportunities(results, path=None):
             added += int(old is None)
             con.execute("""
                 INSERT INTO opportunities
-                (platform,handle,name,url,reward,availability,score,first_seen,last_seen)
-                VALUES (?,?,?,?,?,?,?,?,?)
+                (platform,handle,name,url,reward,availability,score,first_seen,last_seen,
+                 policy_status,policy_checked_at,policy_url,policy_sha256,policy_flags,policy_summary)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(platform,handle) DO UPDATE SET
                 name=excluded.name,url=excluded.url,reward=excluded.reward,
                 availability=excluded.availability,score=excluded.score,
-                last_seen=excluded.last_seen
+                last_seen=excluded.last_seen,
+                policy_status=excluded.policy_status,
+                policy_checked_at=excluded.policy_checked_at,
+                policy_url=excluded.policy_url,
+                policy_sha256=excluded.policy_sha256,
+                policy_flags=excluded.policy_flags,
+                policy_summary=excluded.policy_summary
             """, (
                 platform, handle, str(item.get("name") or handle),
                 str(item.get("url") or ""), str(item.get("reward") or ""),
                 str(item.get("availability") or ""), int(item.get("score") or 0),
-                now, now,
+                now, now, str(item.get("policy_status") or "not_checked"),
+                str(item.get("policy_checked_at") or ""), str(item.get("policy_url") or ""),
+                str(item.get("policy_sha256") or ""),
+                json.dumps(item.get("policy_flags") or [], ensure_ascii=False),
+                str(item.get("policy_summary") or "Policy not checked; human review required."),
             ))
     return added
 
